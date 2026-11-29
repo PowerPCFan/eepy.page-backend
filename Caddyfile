@@ -91,10 +91,14 @@
 }
 
 http://:9199 {
-	metrics /metrics/caddy
+	handle /metrics/caddy {
+		metrics
+	}
 	handle /metrics/pdns {
 		rewrite * /metrics
 		reverse_proxy 127.0.0.1:8081
 	}
-	respond 404
+	handle {
+		respond 404
+	}
 }
