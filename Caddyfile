@@ -1,6 +1,9 @@
 {
 	email {$CADDY_EMAIL}
 	admin off
+	servers {
+		metrics
+	}
 }
 
 {$CADDY_DOMAIN} {
@@ -85,4 +88,13 @@
 	}
 
 	reverse_proxy 127.0.0.1:8010
+}
+
+http://:9199 {
+	metrics /metrics/caddy
+	handle /metrics/pdns {
+		rewrite * /metrics
+		reverse_proxy 127.0.0.1:8081
+	}
+	respond 404
 }
