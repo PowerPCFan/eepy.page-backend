@@ -12,7 +12,6 @@ if TYPE_CHECKING:
     from database.models.api import ApiKey
     from database.models.domain import Domain
     from database.models.invite import Invite
-    from database.models.serveo import ServeoTunnel
     from security.risk import RiskFlag, UserRisk
 
 
@@ -118,13 +117,6 @@ class User(Base):
         default_factory=list,
     )
     domains: Mapped[list[Domain]] = relationship(
-        back_populates="user",
-        cascade="all, delete-orphan",
-        passive_deletes=True,
-        lazy="selectin",
-        default_factory=list,
-    )
-    tunnels: Mapped[list[ServeoTunnel]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",
         passive_deletes=True,

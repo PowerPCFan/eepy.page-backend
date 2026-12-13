@@ -19,7 +19,6 @@ from database.tables.codes import Codes
 from database.tables.domains import Domains
 from database.tables.invitation import Invites
 from database.tables.reward_codes import Rewards
-from database.tables.serveo import ServeoTable
 from database.tables.sessions import Sessions
 from database.tables.status import Status
 from database.tables.users import Users
@@ -36,7 +35,6 @@ from server.routes.auth import Auth
 from server.routes.domain import Domain
 from server.routes.invite import Invite
 from server.routes.kofi import Kofi
-from server.routes.serveo import ServeoRoutes
 from server.routes.user import User
 
 start = time.time()
@@ -113,7 +111,6 @@ class DatabaseRepositories:
         self.codes: Codes = Codes(engine)
         self.domains: Domains = Domains(engine)
         self.dns: DNS = DNS(self.domains)
-        self.tunnels: ServeoTable = ServeoTable(engine)
         self.status: Status = Status(engine)
 
         threading.Thread(target=self.users.migrate_all_users, daemon=True).start()
@@ -127,7 +124,6 @@ domain_instance = Domain(v.users, v.sessions, v.domains, v.dns)
 app.include_router(domain_instance.router)
 
 app.include_router(API(v.users, v.domains, v.dns, v.sessions).router)
-app.include_router(ServeoRoutes(v.tunnels, v.users, v.sessions, v.domains, v.dns).router)
 app.include_router(Invite(v.users, v.sessions, v.invites).router)
 
 email: Email = Email(v.codes, v.users, Encryption(Environment.enc_key()))

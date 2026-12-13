@@ -65,7 +65,6 @@ ROUTE_PREFIXES = {
     "domain.py": "/domain",
     "invite.py": "/invite",
     "kofi.py": "/kofi",
-    "serveo.py": "/serveo",
     "user.py": "",
 }
 
@@ -114,13 +113,12 @@ def test_every_registered_endpoint_is_rate_limited(monkeypatch, redis_store: Red
     app.add_middleware(RateLimitMiddleware, store=redis_store)
     with TestClient(app) as client:
         for index, (method, path) in enumerate(registered_routes(), start=1):
-            concrete_path = path.replace("{tunnel_id}", "test-tunnel")
             headers = {
                 "X-Forwarded-For": f"198.51.100.{index}",
                 "Authorization": f"Bearer test-credential-{index}",
             }
-            assert client.request(method, concrete_path, headers=headers).status_code == 200
-            assert client.request(method, concrete_path, headers=headers).status_code == 429
+            assert client.request(method, path, headers=headers).status_code == 200
+            assert client.request(method, path, headers=headers).status_code == 429
 
 
 def test_limit_exhaustion_returns_retry_after(redis_store: RedisStore) -> None:

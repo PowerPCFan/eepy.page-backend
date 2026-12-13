@@ -383,8 +383,7 @@ ROUTE_POLICIES: dict[tuple[Method, str], PE] = {
 
 def get_policy(method: str, path: str) -> Policy:
     method = Method.get_equivalents(Method.from_str(method.upper()))
-    named_path = "/serveo/tunnels/{tunnel_id}" if path.startswith("/serveo/tunnels/") else path
-    policy_name = ROUTE_POLICIES.get((method, named_path))
+    policy_name = ROUTE_POLICIES.get((method, path))
 
     if policy_name:
         return POLICIES[policy_name]
@@ -394,7 +393,7 @@ def get_policy(method: str, path: str) -> Policy:
         return POLICIES[PE.API_READ if method == Method.GET else PE.API_MUTATION]
     if path.startswith("/admin/"):
         return POLICIES[PE.ADMIN_READ if method == Method.GET else PE.ADMIN_MUTATION]
-    if path.startswith(("/domain/", "/serveo/")):
+    if path.startswith("/domain/"):
         return POLICIES[PE.READ if method == Method.GET else PE.DNS_MUTATION]
     return POLICIES[PE.READ if method == Method.GET else PE.MUTATION]
 

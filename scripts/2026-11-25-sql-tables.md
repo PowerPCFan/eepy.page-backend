@@ -29,7 +29,6 @@ erDiagram
     users ||--o{ user_devices : tracks
     users ||--o{ alt_links : "flagged on"
     users ||--o{ domains : owns
-    users ||--o{ serveo_tunnels : owns
     users ||--o{ api_keys : owns
     users ||--o{ invites : creates
     users ||--o{ referrals : owns
@@ -164,7 +163,7 @@ Detected alt-account risk signals linking one user to another.
 
 ---
 
-## Domains, Tunnels, API Keys & Invites
+## Domains, API Keys & Invites
 
 ### 9. `domains` (`src/database/models/domain.py`)
 
@@ -179,25 +178,7 @@ DNS records registered by users (mirrored to PowerDNS).
 | `ip`         | `JSON`   |                                                             | List of record values (`list[str]`)                            |
 | `registered` | `BIGINT` |                                                             | Registration Unix timestamp                                    |
 
-### 10. `serveo_tunnels` (`src/database/models/serveo.py`)
-
-Serveo SSH tunnel configurations owned by users.
-
-| Column               | Type     | Keys / Indexes               | Purpose                                               |
-| -------------------- | -------- | ---------------------------- | ----------------------------------------------------- |
-| `id`                 | `str`    | **PK**                       | Tunnel UUID string                                    |
-| `user_id`            | `str`    | **FK → `users.id`**, `INDEX` | Owner account                                         |
-| `serveo_auth_record` | `str`    |                              | TXT record name (`_serveo-authkey.<hostname>`)        |
-| `ssh_fingerprint`    | `str`    |                              | SSH `SHA256:...` fingerprint stored in the TXT record |
-| `subdomain`          | `str`    |                              | Requested subdomain input                             |
-| `hostname`           | `str`    | `INDEX`                      | Canonical full hostname (`CNAME` → `serveo.net`)      |
-| `service`            | `str`    |                              | Local target string (`localhost:<local_port>`)        |
-| `local_port`         | `int`    |                              | Local port (`1-65535`)                                |
-| `command`            | `str`    |                              | Generated `ssh -R ... serveo.net` command             |
-| `created_at`         | `BIGINT` |                              | Creation Unix timestamp                               |
-| `updated_at`         | `BIGINT` |                              | Last update Unix timestamp                            |
-
-### 11. `api_keys` (`src/database/models/api.py`)
+### 10. `api_keys` (`src/database/models/api.py`)
 
 User API keys (`$APIV2=...`, max 1 per user).
 
@@ -210,7 +191,7 @@ User API keys (`$APIV2=...`, max 1 per user).
 | `domains` | `JSON` |                              | Allowed domains (`list[str]`, or `["*"]` for all)                           |
 | `comment` | `str`  |                              | User-provided label/comment                                                 |
 
-### 12. `invites` (`src/database/models/invite.py`)
+### 11. `invites` (`src/database/models/invite.py`)
 
 User-created invite codes (max 3 per user).
 
@@ -227,7 +208,7 @@ User-created invite codes (max 3 per user).
 
 ## Auth, Referrals, Rewards, Status & Risk Activity
 
-### 13. `sessions` (`src/database/models/session.py`)
+### 12. `sessions` (`src/database/models/session.py`)
 
 Active JWT access & refresh session records.
 
@@ -244,7 +225,7 @@ Active JWT access & refresh session records.
 | `parent`       | `str \| None`  | `INDEX`        | For `"access"` tokens, the `jti` of its paired `"refresh"` token                                                               |
 | `manual_login` | `JSON \| None` |                | Admin impersonation metadata (`{"user_id": ..., "metadata": ...}`) used to restore `last_login`/`accessed_from` on termination |
 
-### 14. `codes` (`src/database/models/session.py` `VerificationCode`)
+### 13. `codes` (`src/database/models/session.py` `VerificationCode`)
 
 Short-lived email verification, password recovery, and account deletion codes.
 
@@ -256,7 +237,7 @@ Short-lived email verification, password recovery, and account deletion codes.
 | `expire`        | `BIGINT`      | `INDEX`        | Expiration Unix timestamp                       |
 | `expires_after` | `TIMESTAMPTZ` | `INDEX`        | Cleanup TTL timestamp                           |
 
-### 15. `referrals` (`src/database/models/referral.py`)
+### 14. `referrals` (`src/database/models/referral.py`)
 
 Referral codes created by users.
 
@@ -266,7 +247,7 @@ Referral codes created by users.
 | `owner`   | `str`    | **FK → `users.id`**, `INDEX` | User who owns this referral code |
 | `created` | `BIGINT` |                              | Creation Unix timestamp          |
 
-### 16. `referral_redemptions` (`src/database/models/referral.py`)
+### 15. `referral_redemptions` (`src/database/models/referral.py`)
 
 Audit log of every time a referral code is redeemed upon account verification.
 
@@ -277,7 +258,7 @@ Audit log of every time a referral code is redeemed upon account verification.
 | `referred_user_id` | `str`    | **FK → `users.id`**, `INDEX`     | Newly verified user who used the code |
 | `created_at`       | `BIGINT` |                                  | Redemption Unix timestamp             |
 
-### 17. `rewards` (`src/database/models/reward.py`)
+### 16. `rewards` (`src/database/models/reward.py`)
 
 Redeemable reward codes (e.g. from Ko-fi purchases).
 
@@ -291,7 +272,7 @@ Redeemable reward codes (e.g. from Ko-fi purchases).
 | `used`             | `bool`        | `INDEX`        | Whether the code has been redeemed                 |
 | `used_by`          | `str \| None` |                | User ID who redeemed the code                      |
 
-### 18. `status` (`src/database/models/status.py` `StatusModel`)
+### 17. `status` (`src/database/models/status.py` `StatusModel`)
 
 Site-wide status banner messages returned by `GET /status`.
 
@@ -302,7 +283,7 @@ Site-wide status banner messages returned by `GET /status`.
 | `message` | `str`   |                | Banner message text                                                     |
 | `active`  | `bool`  | `INDEX`        | Whether this message is currently active (at most one active at a time) |
 
-### 19. `ip_activity` (`src/database/models/risk.py` `IPActivityModel`)
+### 18. `ip_activity` (`src/database/models/risk.py` `IPActivityModel`)
 
 Rolling 60-day IP-to-user activity index for detecting shared active IPs.
 
@@ -314,7 +295,7 @@ Rolling 60-day IP-to-user activity index for detecting shared active IPs.
 | `last_seen`     | `BIGINT`      | `INDEX`                         | Most recent activity Unix timestamp  |
 | `expires_after` | `TIMESTAMPTZ` | `INDEX`                         | TTL expiration timestamp (60 days)   |
 
-### 20. `recent_logouts` (`src/database/models/risk.py` `RecentLogoutModel`)
+### 19. `recent_logouts` (`src/database/models/risk.py` `RecentLogoutModel`)
 
 Short-lived (120s) logout event log for detecting rapid account switching from the same IP or device.
 
