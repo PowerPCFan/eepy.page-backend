@@ -146,31 +146,17 @@ class API:
     @Api.requires_permission("register")
     def register(self, body: DomainType, api: Api = Depends(converter.create)) -> None:  # noqa: C901, PLR0912
         if not body.values or not self.dns_validation.record_value_valid(body.values, body.type):
-            raise AppError(
-                400,
-                ErrorCode.DOMAIN_INVALID_RECORD_VALUE,
-                f"Invalid value for {body.type} record.",
-                params={"type": body.type},
-            )
+            raise AppError(400, ErrorCode.DOMAIN_INVALID_RECORD_VALUE, params={"type": body.type})
 
         user = api.user
         can_user_register = self.dns_validation.can_user_register(body.domain, user)
         tld = Domains.separate_domain_into_parts(body.domain)[-1]
 
         if tld not in user.owned_tlds:
-            raise AppError(
-                403,
-                ErrorCode.TLD_NOT_OWNED,
-                f"You must purchase the .{tld} TLD before registering this domain.",
-                params={"tld": tld},
-            )
+            raise AppError(403, ErrorCode.TLD_NOT_OWNED, params={"tld": tld})
 
         if not can_user_register.success:
-            raise AppError(
-                409,
-                ErrorCode.DOMAIN_LIMIT_REACHED,
-                can_user_register.comment or "You have reached your domain limit.",
-            )
+            raise AppError(409, ErrorCode.DOMAIN_LIMIT_REACHED)
 
         try:
             is_domain_available: bool = self.dns_validation.is_free(
@@ -181,62 +167,31 @@ class API:
                 user_is_admin=admin_is_enabled(user),
             )
         except ValueError:
-            raise AppError(
-                400,
-                ErrorCode.DOMAIN_INVALID_NAME,
-                f"Invalid domain name {body.domain}.",
-                params={"domain": body.domain},
-            )
+            raise AppError(400, ErrorCode.DOMAIN_INVALID_NAME, params={"domain": body.domain})
         except DNSException as e:
-            raise AppError(
-                400,
-                ErrorCode.DOMAIN_INVALID_RECORD_TYPE,
-                f"Invalid DNS record type {e.type_}.",
-                params={"type": e.type_ or body.type},
-            )
+            raise AppError(400, ErrorCode.DOMAIN_INVALID_RECORD_TYPE, params={"type": e.type_ or body.type})
         except SubdomainError as e:
             raise AppError(
                 403,
                 ErrorCode.PARENT_DOMAIN_REQUIRED,
-                f"You need to own {e.required_domain} before registering {body.domain}.",
                 params={"required_domain": e.required_domain, "domain": body.domain},
             )
         except DomainExistsError:
-            raise AppError(
-                409,
-                ErrorCode.DOMAIN_ALREADY_EXISTS,
-                "Domain is already registered.",
-                params={"domain": body.domain},
-            )
+            raise AppError(409, ErrorCode.DOMAIN_ALREADY_EXISTS, params={"domain": body.domain})
         except ReservedDomainError:
-            raise AppError(
-                409,
-                ErrorCode.DOMAIN_RESERVED,
-                "Domain is reserved.",
-                params={"domain": body.domain},
-            )
+            raise AppError(409, ErrorCode.DOMAIN_RESERVED, params={"domain": body.domain})
 
         if not is_domain_available:
-            raise AppError(
-                409,
-                ErrorCode.DOMAIN_UNAVAILABLE,
-                "Domain is not available.",
-                params={"domain": body.domain},
-            )
+            raise AppError(409, ErrorCode.DOMAIN_UNAVAILABLE, params={"domain": body.domain})
 
         try:
             domain_exists_in_dns = self.dns.record_exists(body.domain, body.type)
         except DNSException:
             logger.exception("DNSException occurred while checking existing DNS records:")
-            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR, "DNS availability check failed.")
+            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
         if domain_exists_in_dns:
-            raise AppError(
-                409,
-                ErrorCode.DOMAIN_ALREADY_EXISTS,
-                "Domain is already registered.",
-                params={"domain": body.domain},
-            )
+            raise AppError(409, ErrorCode.DOMAIN_ALREADY_EXISTS, params={"domain": body.domain})
 
         try:
             self.dns.register_domain(
@@ -247,7 +202,7 @@ class API:
             )
         except DNSException:
             logger.exception("DNSException occurred during domain registration:")
-            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR, "DNS registration failed.")
+            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
         try:
             self.domains.add_domain(
@@ -262,7 +217,8 @@ class API:
         except Exception:
             logger.exception("Failed to save domain in PostgreSQL; rolling back PowerDNS record")
             self.dns.delete_domain(body.domain, body.type)
-            raise AppError(500, ErrorCode.INTERNAL_ERROR, "Domain database update failed.")
+            # TODO: needs i18n
+            raise AppError(500, ErrorCode.INTERNAL_ERROR, message="Domain database update failed.")
 
     @Api.requires_auth
     @Api.requires_permission("modify")
@@ -292,45 +248,26 @@ class API:
         if type is None:
             domain_data = self.domains.get_domain(user_domains, domain)
             if domain_data is None:
-                raise AppError(
-                    404,
-                    ErrorCode.DOMAIN_TYPE_REQUIRED,
-                    "Domain type could not be fetched. Please specify it manually with the `type` query param.",
-                    params={"domain": domain},
-                )
+                raise AppError(404, ErrorCode.DOMAIN_TYPE_REQUIRED, params={"domain": domain})
             type = domain_data.type
 
         if user_domains and self.domains.will_domain_be_removed(user_domains, domain, type):
             subdomains = self.domains.get_child_subdomains(user_domains, domain)
             if subdomains:
-                preview = ", ".join(subdomains[:3])
-                if len(subdomains) > 3:  # noqa: PLR2004
-                    preview = f"{preview}, and {len(subdomains) - 3} more"
                 raise AppError(
                     409,
                     ErrorCode.DOMAIN_HAS_SUBDOMAINS,
-                    f"Cannot delete domain while subdomains exist ({preview}). Please delete subdomains first.",
                     params={"domain": domain, "subdomains": subdomains},
                 )
 
         if self.domains.get_domain(user_domains, domain, type) is None:
-            raise AppError(
-                403,
-                ErrorCode.DOMAIN_NOT_OWNED,
-                "Domain does not exist, or user does not own it.",
-                params={"domain": domain},
-            )
+            raise AppError(403, ErrorCode.DOMAIN_NOT_OWNED, params={"domain": domain})
 
         if not self.dns.delete_domain(domain, type):
-            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR, "DNS deletion failed.")
+            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
         if not self.domains.delete_domain(api.user_id, domain, type):
-            raise AppError(
-                403,
-                ErrorCode.DOMAIN_NOT_OWNED,
-                "Domain does not exist, or user does not own it.",
-                params={"domain": domain},
-            )
+            raise AppError(403, ErrorCode.DOMAIN_NOT_OWNED, params={"domain": domain})
 
     @Api.requires_auth
     @Api.requires_permission("list")
@@ -342,12 +279,7 @@ class API:
 
     def is_available(self, name: str) -> None:
         if not self.dns_validation.is_free(name, "A", {}, raise_exceptions=False):
-            raise AppError(
-                409,
-                ErrorCode.DOMAIN_UNAVAILABLE,
-                f"Domain {name} is not available.",
-                params={"domain": name},
-            )
+            raise AppError(409, ErrorCode.DOMAIN_UNAVAILABLE, params={"domain": name})
 
     @Api.requires_auth
     @Api.requires_permission("userdetails")
@@ -355,7 +287,7 @@ class API:
         try:
             return self.table.get_user_profile(api.user_id, self.sessions)
         except UserNotExistError:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "Could not find user.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
     @Api.requires_auth
     def get_key_intents(

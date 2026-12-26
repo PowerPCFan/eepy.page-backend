@@ -564,7 +564,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 return error_response(
                     status_code=429,
                     code=ErrorCode.RATE_LIMITED,
-                    message="Rate limit exceeded.",
                     params={"retry_after": retry_after},
                     headers={"Retry-After": str(retry_after)},
                 )

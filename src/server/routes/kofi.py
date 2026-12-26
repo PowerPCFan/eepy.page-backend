@@ -67,7 +67,7 @@ class Kofi:
             kofi_data: dict[str, Any] = json.loads(data)
         except json.JSONDecodeError:
             logger.warning("Ko-fi webhook contained invalid JSON")
-            raise AppError(400, ErrorCode.INVALID_WEBHOOK_PAYLOAD, "Invalid JSON payload.") from None
+            raise AppError(400, ErrorCode.INVALID_WEBHOOK_PAYLOAD) from None
 
         verification_token = Environment.kofi_verification_token()
         submitted_token = kofi_data.get("verification_token")
@@ -78,26 +78,18 @@ class Kofi:
             or not secrets.compare_digest(submitted_token, verification_token)
         ):
             logger.warning("Verification code did not match the Ko-fi verification code")
-            raise AppError(401, ErrorCode.INVALID_WEBHOOK_TOKEN, "Invalid verification token.")
+            raise AppError(401, ErrorCode.INVALID_WEBHOOK_TOKEN)
 
         purchase_type = PurchaseType.from_str(kofi_data.get("type"))
 
         if purchase_type is None:
             logger.warning("Purchase type not specified")
-            raise AppError(
-                400,
-                ErrorCode.INVALID_WEBHOOK_PAYLOAD,
-                "Form data did not pass a purchase type.",
-            )
+            raise AppError(400, ErrorCode.INVALID_WEBHOOK_PAYLOAD)
 
         email: str | None = kofi_data.get("email")
         if email is None:
             logger.error("Email not specified")
-            raise AppError(
-                400,
-                ErrorCode.INVALID_WEBHOOK_PAYLOAD,
-                "Form data did not pass an email.",
-            )
+            raise AppError(400, ErrorCode.INVALID_WEBHOOK_PAYLOAD)
 
         logger.info("Recieved webhook from Ko-fi")
 
@@ -121,11 +113,7 @@ class Kofi:
                 code = self.rewards.create(email, mapping)
 
         if code is None:
-            raise AppError(
-                400,
-                ErrorCode.INVALID_WEBHOOK_PAYLOAD,
-                "Invalid purchase type specified.",
-            )
+            raise AppError(400, ErrorCode.INVALID_WEBHOOK_PAYLOAD)
 
         self.emails.send_purchase_confirmation(
             email,

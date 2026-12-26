@@ -182,37 +182,25 @@ class Auth:
 
         ip: str = client_ip(request, default="")
         if not self.captcha.verify(x_captcha_code, ip):
-            raise AppError(400, ErrorCode.INVALID_CAPTCHA, "Invalid captcha.")
+            raise AppError(400, ErrorCode.INVALID_CAPTCHA)
 
         user_data = self.table.find_user_by_identifier(body.username)
 
         if user_data is None:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User does not exist.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         stored_password = user_data.password
         if stored_password is None:
-            raise AppError(
-                400,
-                ErrorCode.PASSWORD_LOGIN_UNSUPPORTED,
-                "Account does not support password login.",
-            )
+            raise AppError(400, ErrorCode.PASSWORD_LOGIN_UNSUPPORTED)
 
         if not Encryption().check_password(body.password, stored_password):
-            raise AppError(401, ErrorCode.INVALID_CREDENTIALS, "Invalid credentials.")
+            raise AppError(401, ErrorCode.INVALID_CREDENTIALS)
 
         if user_data.is_disabled:
-            raise AppError(
-                403,
-                ErrorCode.ACCOUNT_DISABLED,
-                "Account is disabled. Please contact support@eepy.page.",
-            )
+            raise AppError(403, ErrorCode.ACCOUNT_DISABLED)
 
         if not user_data.verified:
-            raise AppError(
-                403,
-                ErrorCode.VERIFICATION_REQUIRED,
-                "Verification required.",
-            )
+            raise AppError(403, ErrorCode.VERIFICATION_REQUIRED)
 
         logger.info(f"Login attempt from {user_data.id}")
 
@@ -234,7 +222,7 @@ class Auth:
 
         if session_status["mfa_required"]:
             logger.debug("MFA error")
-            raise AppError(401, ErrorCode.MFA_REQUIRED, "Two-factor authentication code is required.")
+            raise AppError(401, ErrorCode.MFA_REQUIRED)
 
         if session_status["success"]:
             updated_risk = self.table.risk_manager.evaluate_and_update_risk(
@@ -245,11 +233,7 @@ class Auth:
             )
             if updated_risk.get("disabled"):
                 Session.clear_sessions(user_data.id, self.session_table)
-                raise AppError(
-                    403,
-                    ErrorCode.ACCOUNT_DISABLED,
-                    "Account is disabled. Please contact support@eepy.page.",
-                )
+                raise AppError(403, ErrorCode.ACCOUNT_DISABLED)
 
             is_debug = Environment.debug_mode()
             resp = JSONResponse({"auth_token": session_status["access_token"]})
@@ -266,7 +250,8 @@ class Auth:
             )
 
             return resp
-        raise AppError(500, ErrorCode.INTERNAL_ERROR, "Failed to create session.")
+        # TODO: needs i18n
+        raise AppError(500, ErrorCode.INTERNAL_ERROR, message="Failed to create session.")
 
     def refresh(self, request: Request) -> JSONResponse:
         is_debug = Environment.debug_mode()
@@ -275,7 +260,7 @@ class Auth:
             safe_domains = getattr(request.app.state, "safe_domains", [])
             if origin not in safe_domains:
                 logger.warning(f"Refresh rejected from unauthorized origin: {origin}")
-                raise AppError(403, ErrorCode.UNAUTHORIZED_ORIGIN, "Unauthorized origin.")
+                raise AppError(403, ErrorCode.UNAUTHORIZED_ORIGIN)
 
         refresh_token: str | None = (
             request.cookies.get("__Host-refresh-token")
@@ -284,11 +269,12 @@ class Auth:
         )
 
         if not refresh_token:
-            raise AppError(401, ErrorCode.INVALID_SESSION, "Invalid or expired session.")
+            raise AppError(401, ErrorCode.INVALID_SESSION)
 
         ip = client_ip(request, default="")
         if not ip:
-            raise AppError(400, ErrorCode.BAD_REQUEST, "Unable to determine client address.")
+            # TODO: needs i18n
+            raise AppError(400, ErrorCode.BAD_REQUEST, message="Unable to determine client address.")
 
         session_data = Session.refresh(
             refresh_token,
@@ -299,7 +285,7 @@ class Auth:
         )
 
         if not session_data:
-            raise AppError(401, ErrorCode.INVALID_SESSION, "Invalid or expired session.")
+            raise AppError(401, ErrorCode.INVALID_SESSION)
 
         access_token, refresh_token = session_data
         resp = JSONResponse({"auth_token": access_token})
@@ -325,22 +311,14 @@ class Auth:
         x_device_id: Annotated[str | None, Header()] = None,
     ) -> None:
         if not username_regex.fullmatch(body.username):
-            raise AppError(
-                400,
-                ErrorCode.INVALID_USERNAME,
-                "Username must be between 3 and 32 characters and only contain letters, numbers, underscores, and hyphens.",  # noqa: E501
-            )
+            raise AppError(400, ErrorCode.INVALID_USERNAME)
 
         if is_disposable(body.email):
-            raise AppError(
-                400,
-                ErrorCode.DISPOSABLE_EMAIL_NOT_ALLOWED,
-                "Disposable email addresses are not allowed.",
-            )
+            raise AppError(400, ErrorCode.DISPOSABLE_EMAIL_NOT_ALLOWED)
 
         ip = client_ip(request, default="")
         if not self.captcha.verify(x_captcha_code, ip):
-            raise AppError(400, ErrorCode.INVALID_CAPTCHA, "Invalid captcha.")
+            raise AppError(400, ErrorCode.INVALID_CAPTCHA)
 
         country = self.handler.getDetails(ip or None).all
         origin = request.headers.get("Origin", "").strip()
@@ -364,15 +342,16 @@ class Auth:
                 device_id=x_device_id,
             )
         except EmailDeliveryError:
+            # TODO: needs i18n
             raise AppError(
                 503,
                 ErrorCode.SERVICE_UNAVAILABLE,
-                "Account created, but the verification email could not be sent. Please try resending it.",
+                message="Account created, but the verification email could not be sent. Please try resending it.",
             )
         except EmailException:
-            raise AppError(409, ErrorCode.EMAIL_ALREADY_IN_USE, "Email is already in use.")
+            raise AppError(409, ErrorCode.EMAIL_ALREADY_IN_USE)
         except UsernameException:
-            raise AppError(409, ErrorCode.USERNAME_TAKEN, "Username is already in use.")
+            raise AppError(409, ErrorCode.USERNAME_TAKEN)
 
     @Session.requires_auth
     def logout(
@@ -387,12 +366,12 @@ class Auth:
         try:
             deleted = session.delete(session_id)
         except (SessionError, ValueError):
-            raise AppError(404, ErrorCode.SESSION_NOT_FOUND, "Session not found.")
+            raise AppError(404, ErrorCode.SESSION_NOT_FOUND)
         except SessionPermissonError:
-            raise AppError(403, ErrorCode.FORBIDDEN, "You do not own this session.")
+            raise AppError(403, ErrorCode.FORBIDDEN)
 
         if not deleted:
-            raise AppError(404, ErrorCode.SESSION_NOT_FOUND, "Session not found.")
+            raise AppError(404, ErrorCode.SESSION_NOT_FOUND)
 
         if not is_specific:
             req_ip = client_ip(request, default="")

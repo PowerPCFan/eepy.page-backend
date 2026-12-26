@@ -178,16 +178,16 @@ async def status() -> JSONResponse:
     return JSONResponse(status_code=200, content=content)
 
 
-_HTTP_STATUS_CODE_MAP: dict[int, tuple[ErrorCode, str]] = {
-    400: (ErrorCode.BAD_REQUEST, "Bad request."),
-    401: (ErrorCode.UNAUTHORIZED, "Authentication required."),
-    403: (ErrorCode.FORBIDDEN, "You do not have permission to perform this action."),
-    404: (ErrorCode.NOT_FOUND, "The requested resource was not found."),
-    405: (ErrorCode.METHOD_NOT_ALLOWED, "Method not allowed."),
-    409: (ErrorCode.CONFLICT, "The request conflicts with the current state."),
-    429: (ErrorCode.RATE_LIMITED, "Rate limit exceeded."),
-    500: (ErrorCode.INTERNAL_ERROR, "An unexpected internal error occurred."),
-    503: (ErrorCode.SERVICE_UNAVAILABLE, "The service is temporarily unavailable."),
+_HTTP_STATUS_CODE_MAP: dict[int, ErrorCode] = {
+    400: ErrorCode.BAD_REQUEST,
+    401: ErrorCode.UNAUTHORIZED,
+    403: ErrorCode.FORBIDDEN,
+    404: ErrorCode.NOT_FOUND,
+    405: ErrorCode.METHOD_NOT_ALLOWED,
+    409: ErrorCode.CONFLICT,
+    429: ErrorCode.RATE_LIMITED,
+    500: ErrorCode.INTERNAL_ERROR,
+    503: ErrorCode.SERVICE_UNAVAILABLE,
 }
 
 
@@ -196,9 +196,9 @@ async def app_error_handler(_request: Request, exc: AppError) -> JSONResponse:
     return error_response(
         status_code=exc.status_code,
         code=exc.code,
-        message=exc.message,
         params=exc.params,
         headers=exc.headers,
+        message=exc.message,
     )
 
 
@@ -221,30 +221,25 @@ async def validation_error_handler(_request: Request, exc: RequestValidationErro
     return error_response(
         status_code=400,
         code=ErrorCode.VALIDATION_ERROR,
-        message="Request validation failed.",
         params={"fields": fields},
     )
 
 
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(_request: Request, exc: StarletteHTTPException) -> JSONResponse:
-    code, default_message = _HTTP_STATUS_CODE_MAP.get(
+    code = _HTTP_STATUS_CODE_MAP.get(
         exc.status_code,
-        (
-            (ErrorCode.INTERNAL_ERROR, "An unexpected internal error occurred.")
-            if exc.status_code >= 500  # noqa: PLR2004
-            else (ErrorCode.BAD_REQUEST, "Request failed.")
-        ),
+        ErrorCode.INTERNAL_ERROR if exc.status_code >= 500 else ErrorCode.BAD_REQUEST,  # noqa: PLR2004
     )
 
-    message = exc.detail if isinstance(exc.detail, str) and exc.detail.strip() else default_message
+    message = exc.detail if isinstance(exc.detail, str) and exc.detail.strip() else None
     headers = dict(exc.headers) if exc.headers else None
 
     return error_response(
         status_code=exc.status_code,
         code=code,
-        message=message,
         headers=headers,
+        message=message,
     )
 
 
@@ -254,7 +249,6 @@ async def session_except_handler(_request: Request, e: Exception) -> JSONRespons
     return error_response(
         status_code=401,
         code=ErrorCode.INVALID_SESSION,
-        message="Invalid or expired session.",
     )
 
 
@@ -263,7 +257,6 @@ async def session_permission_except_handler(_request: Request, _e: Exception) ->
     return error_response(
         status_code=403,
         code=ErrorCode.FORBIDDEN,
-        message="You lack the necessary permissions to run this action.",
     )
 
 
@@ -273,7 +266,6 @@ async def api_except_handler(_request: Request, e: Exception) -> JSONResponse:
     return error_response(
         status_code=401,
         code=ErrorCode.INVALID_API_KEY,
-        message="Invalid API key.",
     )
 
 
@@ -285,7 +277,6 @@ async def api_range_except_handler(_request: Request, e: Exception) -> JSONRespo
     return error_response(
         status_code=403,
         code=ErrorCode.API_KEY_DOMAIN_OUT_OF_SCOPE,
-        message="API key cannot do operations on requested domain.",
         params=params,
     )
 
@@ -298,7 +289,6 @@ async def api_permission_except_handler(_request: Request, e: Exception) -> JSON
     return error_response(
         status_code=403,
         code=ErrorCode.API_KEY_MISSING_PERMISSION,
-        message="API key does not have the necessary permissions to perform this action.",
         params=params,
     )
 
@@ -310,7 +300,6 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
     return error_response(
         status_code=500,
         code=ErrorCode.INTERNAL_ERROR,
-        message="An unexpected internal error occurred.",
     )
 
 

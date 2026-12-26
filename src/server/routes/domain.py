@@ -35,33 +35,19 @@ def register_domain_record(  # noqa: C901, PLR0912, PLR0915
 ) -> None:
     domain_name = body.domain
     if not domain_name.endswith(get_args(AVAILABLE_TLDS)):
-        raise AppError(400, ErrorCode.DOMAIN_TLD_REQUIRED, "Please include a valid TLD in the domain name.")
+        raise AppError(400, ErrorCode.DOMAIN_TLD_REQUIRED)
 
     if not body.values or not dns_validation.record_value_valid(body.values, body.type):
-        raise AppError(
-            400,
-            ErrorCode.DOMAIN_INVALID_RECORD_VALUE,
-            f"Invalid value for {body.type} record.",
-            params={"type": body.type},
-        )
+        raise AppError(400, ErrorCode.DOMAIN_INVALID_RECORD_VALUE, params={"type": body.type})
 
     _, tld = domains.separate_domain_into_parts(domain_name)
     user = session.user
     if tld not in user.owned_tlds:
-        raise AppError(
-            403,
-            ErrorCode.TLD_NOT_OWNED,
-            f"You must purchase the .{tld} TLD before registering this domain.",
-            params={"tld": tld},
-        )
+        raise AppError(403, ErrorCode.TLD_NOT_OWNED, params={"tld": tld})
 
     can_user_register = dns_validation.can_user_register(domain_name, user)
     if not can_user_register.success:
-        raise AppError(
-            409,
-            ErrorCode.DOMAIN_LIMIT_REACHED,
-            can_user_register.comment or "You have reached your domain limit.",
-        )
+        raise AppError(409, ErrorCode.DOMAIN_LIMIT_REACHED)
 
     try:
         is_domain_available: bool = dns_validation.is_free(
@@ -72,61 +58,30 @@ def register_domain_record(  # noqa: C901, PLR0912, PLR0915
             user_is_admin=admin_is_enabled(user),
         )
     except ValueError:
-        raise AppError(
-            400,
-            ErrorCode.DOMAIN_INVALID_NAME,
-            f"Invalid domain name {domain_name}.",
-            params={"domain": domain_name},
-        )
+        raise AppError(400, ErrorCode.DOMAIN_INVALID_NAME, params={"domain": domain_name})
     except DNSException as e:
-        raise AppError(
-            400,
-            ErrorCode.DOMAIN_INVALID_RECORD_TYPE,
-            f"Invalid DNS record type {e.type_}.",
-            params={"type": e.type_ or body.type},
-        )
+        raise AppError(400, ErrorCode.DOMAIN_INVALID_RECORD_TYPE, params={"type": e.type_ or body.type})
     except SubdomainError as e:
         raise AppError(
             403,
             ErrorCode.PARENT_DOMAIN_REQUIRED,
-            f"You need to own {e.required_domain} before registering {domain_name}.",
             params={"required_domain": e.required_domain, "domain": domain_name},
         )
     except DomainExistsError:
-        raise AppError(
-            409,
-            ErrorCode.DOMAIN_ALREADY_EXISTS,
-            "Domain is already registered.",
-            params={"domain": domain_name},
-        )
+        raise AppError(409, ErrorCode.DOMAIN_ALREADY_EXISTS, params={"domain": domain_name})
     except ReservedDomainError:
-        raise AppError(
-            409,
-            ErrorCode.DOMAIN_RESERVED,
-            "Domain is reserved.",
-            params={"domain": domain_name},
-        )
+        raise AppError(409, ErrorCode.DOMAIN_RESERVED, params={"domain": domain_name})
 
     if not is_domain_available:
-        raise AppError(
-            409,
-            ErrorCode.DOMAIN_UNAVAILABLE,
-            "Domain is not available.",
-            params={"domain": domain_name},
-        )
+        raise AppError(409, ErrorCode.DOMAIN_UNAVAILABLE, params={"domain": domain_name})
     try:
         domain_exists_in_dns = dns.record_exists(domain_name, body.type)
     except DNSException:
         logger.exception("DNSException occurred while checking existing DNS records:")
-        raise AppError(503, ErrorCode.DNS_SERVICE_ERROR, "DNS availability check failed.")
+        raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
     if domain_exists_in_dns:
-        raise AppError(
-            409,
-            ErrorCode.DOMAIN_ALREADY_EXISTS,
-            "Domain is already registered.",
-            params={"domain": domain_name},
-        )
+        raise AppError(409, ErrorCode.DOMAIN_ALREADY_EXISTS, params={"domain": domain_name})
 
     try:
         success = dns.register_domain(
@@ -136,18 +91,13 @@ def register_domain_record(  # noqa: C901, PLR0912, PLR0915
             f"Registered through website user: {session.user_id}",
         )
     except ConflictingDomain:
-        raise AppError(
-            409,
-            ErrorCode.DOMAIN_ALREADY_EXISTS,
-            "Domain is already registered.",
-            params={"domain": domain_name},
-        )
+        raise AppError(409, ErrorCode.DOMAIN_ALREADY_EXISTS, params={"domain": domain_name})
     except DNSException:
         logger.exception("DNSException occurred during domain registration:")
-        raise AppError(503, ErrorCode.DNS_SERVICE_ERROR, "DNS registration failed.")
+        raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
     if not success:
         logger.error("DNS registration failed")
-        raise AppError(503, ErrorCode.DNS_SERVICE_ERROR, "DNS registration failed.")
+        raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
     try:
         domains.add_domain(
@@ -158,7 +108,8 @@ def register_domain_record(  # noqa: C901, PLR0912, PLR0915
     except Exception:
         logger.exception("Failed to save domain in PostgreSQL; rolling back PowerDNS record")
         dns.delete_domain(domain_name, body.type)
-        raise AppError(500, ErrorCode.INTERNAL_ERROR, "Domain database update failed.")
+        # TODO: needs i18n
+        raise AppError(500, ErrorCode.INTERNAL_ERROR, message="Domain database update failed.")
 
 
 def modify_domain_record(  # noqa: PLR0913
@@ -171,20 +122,10 @@ def modify_domain_record(  # noqa: PLR0913
     user_id: str,
 ) -> None:
     if not dns_validation.record_name_valid(body.domain, body.type):
-        raise AppError(
-            400,
-            ErrorCode.DOMAIN_INVALID_NAME,
-            f"Invalid domain name {body.domain}.",
-            params={"domain": body.domain},
-        )
+        raise AppError(400, ErrorCode.DOMAIN_INVALID_NAME, params={"domain": body.domain})
 
     if not dns_validation.record_value_valid(body.values, body.type):
-        raise AppError(
-            400,
-            ErrorCode.DOMAIN_INVALID_RECORD_VALUE,
-            f"Invalid value for {body.type} record.",
-            params={"type": body.type},
-        )
+        raise AppError(400, ErrorCode.DOMAIN_INVALID_RECORD_VALUE, params={"type": body.type})
 
     if not dns_validation.user_owns_domain(
         user_id,
@@ -192,12 +133,7 @@ def modify_domain_record(  # noqa: PLR0913
         body.old_type or body.type,
         user,
     ):
-        raise AppError(
-            403,
-            ErrorCode.DOMAIN_NOT_OWNED,
-            f"You do not own the domain {body.domain}.",
-            params={"domain": body.domain},
-        )
+        raise AppError(403, ErrorCode.DOMAIN_NOT_OWNED, params={"domain": body.domain})
 
     domain_data = domains.get_domain(
         user.domains,
@@ -205,12 +141,7 @@ def modify_domain_record(  # noqa: PLR0913
         body.old_type or body.type,
     )
     if domain_data is None:
-        raise AppError(
-            403,
-            ErrorCode.DOMAIN_NOT_OWNED,
-            f"You do not own the domain {body.domain}.",
-            params={"domain": body.domain},
-        )
+        raise AppError(403, ErrorCode.DOMAIN_NOT_OWNED, params={"domain": body.domain})
 
     old_type = domain_data.type
 
@@ -219,12 +150,7 @@ def modify_domain_record(  # noqa: PLR0913
         body.domain,
         body.type,
     ):
-        raise AppError(
-            409,
-            ErrorCode.DOMAIN_ALREADY_EXISTS,
-            "Domain is already registered with that record type.",
-            params={"domain": body.domain},
-        )
+        raise AppError(409, ErrorCode.DOMAIN_ALREADY_EXISTS, params={"domain": body.domain})
 
     try:
         success = dns.modify_domain(
@@ -238,7 +164,7 @@ def modify_domain_record(  # noqa: PLR0913
             raise DNSException("Not successful", {"success": success})  # noqa: EM101, TRY003
     except DNSException:
         logger.exception("DNSException occurred during domain modification:")
-        raise AppError(503, ErrorCode.DNS_SERVICE_ERROR, "DNS update failed.")
+        raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
     try:
         domains.modify_domain(
@@ -260,7 +186,8 @@ def modify_domain_record(  # noqa: PLR0913
             )
         except DNSException:
             logger.exception(f"Failed to roll back DNS record for {body.domain}")
-        raise AppError(500, ErrorCode.INTERNAL_ERROR, "Domain database update failed.")
+        # TODO: needs i18n
+        raise AppError(500, ErrorCode.INTERNAL_ERROR, message="Domain database update failed.")
 
 
 class Domain:
@@ -382,42 +309,23 @@ class Domain:
         user_domains = session.user_cache_data.domains if session.user_cache_data else None
         domain_data = self.domains.get_domain(user_domains or [], domain, type)
         if domain_data is None:
-            raise AppError(
-                403,
-                ErrorCode.DOMAIN_NOT_OWNED,
-                "Domain does not exist, or user does not own it.",
-                params={"domain": domain},
-            )
+            raise AppError(403, ErrorCode.DOMAIN_NOT_OWNED, params={"domain": domain})
 
         if user_domains and self.domains.will_domain_be_removed(user_domains, domain, domain_data.type):
             subdomains = self.domains.get_child_subdomains(user_domains, domain)
             if subdomains:
-                preview = ", ".join(subdomains[:3])
-                if len(subdomains) > 3:  # noqa: PLR2004
-                    preview = f"{preview}, and {len(subdomains) - 3} more"
                 raise AppError(
                     409,
                     ErrorCode.DOMAIN_HAS_SUBDOMAINS,
-                    f"Cannot delete domain while subdomains exist ({preview}). Please delete subdomains first.",
                     params={"domain": domain, "subdomains": subdomains},
                 )
 
         if not self.dns.delete_domain(domain, domain_data.type):
-            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR, "DNS deletion failed.")
+            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
         if not self.domains.delete_domain(session.user_id, domain, domain_data.type):
-            raise AppError(
-                403,
-                ErrorCode.DOMAIN_NOT_OWNED,
-                "Domain does not exist, or user does not own it.",
-                params={"domain": domain},
-            )
+            raise AppError(403, ErrorCode.DOMAIN_NOT_OWNED, params={"domain": domain})
 
     def is_available(self, name: str) -> None:
         if not self.dns_validation.is_free(name, "A", {}, raise_exceptions=False):
-            raise AppError(
-                409,
-                ErrorCode.DOMAIN_UNAVAILABLE,
-                f"Domain {name} is not available.",
-                params={"domain": name},
-            )
+            raise AppError(409, ErrorCode.DOMAIN_UNAVAILABLE, params={"domain": name})

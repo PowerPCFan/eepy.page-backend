@@ -116,7 +116,7 @@ class Admin:
         if send_email:
             self.send_nonblocking_action_email(
                 self.users.encryption.decrypt(user_data.email),
-                "Account reinstated",
+                "Account reinstated",  # TODO: needs i18n
             )
 
     def find_user_by_domain(self, domain: str) -> AccountData | None:
@@ -241,7 +241,7 @@ class Admin:
             if send_email:
                 self.send_nonblocking_action_email(
                     user.email,
-                    f"Account permission changed ({permission}: {new_value})",
+                    f"Account permission changed ({permission}: {new_value})",  # TODO: needs i18n
                 )
 
             return self.users.set_permission(user_id, permission, new_value)
@@ -265,7 +265,7 @@ class Admin:
         if send_email:
             self.send_nonblocking_action_email(
                 user.email,
-                f"New TLD added to your account. (.{tld})",
+                f"New TLD added to your account. (.{tld})",  # TODO: needs i18n
             )
         self.users.add_owned_tld(user_id, tld)
 
@@ -285,7 +285,7 @@ class Admin:
         if send_email:
             self.send_nonblocking_action_email(
                 user.email,
-                f"TLD .{tld} has been removed from your account",
+                f"TLD .{tld} has been removed from your account",  # TODO: needs i18n
             )
         self.users.remove_owned_tld(user_id, tld)
 

@@ -1384,9 +1384,11 @@ class Validation:
         user_max_subdomains = int(limits["max_subdomains"])
 
         if not is_subdomain and user_domain_amount >= user_max_domains:
+            # TODO: needs i18n
             return UserCanRegisterResult(success=False, comment="Domain limit exceeded")
 
         if is_subdomain and subdomain_amount >= user_max_subdomains:
+            # TODO: needs i18n
             return UserCanRegisterResult(success=False, comment="Subdomain limit exceeded")
 
         return UserCanRegisterResult(success=True, comment="")

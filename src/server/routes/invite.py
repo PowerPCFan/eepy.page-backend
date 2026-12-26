@@ -49,8 +49,8 @@ class Invite:
         try:
             code: str = self.invites.create(session.user_id)
         except InviteException:
-            raise AppError(409, ErrorCode.INVITE_LIMIT_REACHED, "Invite limit reached.")
+            raise AppError(409, ErrorCode.INVITE_LIMIT_REACHED)
         except UserNotExistError:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         return InviteCreate(code=code)

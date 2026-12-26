@@ -315,7 +315,7 @@ class User:
         session: Session = Depends(converter.create),
     ) -> MFACreation:
         if session.user.mfa_verified:
-            raise AppError(409, ErrorCode.MFA_ALREADY_ENABLED, "MFA is already enabled for this account.")
+            raise AppError(409, ErrorCode.MFA_ALREADY_ENABLED)
         status = session.create_2fa()
         return MFACreation(app_link=status["url"], backup_codes=status["codes"])
 
@@ -326,9 +326,9 @@ class User:
         session: Session = Depends(converter.create),
     ) -> None:
         if session.user.mfa_verified:
-            raise AppError(409, ErrorCode.MFA_ALREADY_ENABLED, "MFA is already enabled for this account.")
+            raise AppError(409, ErrorCode.MFA_ALREADY_ENABLED)
         if not session.verify_2fa(x_mfa_code):
-            raise AppError(401, ErrorCode.INVALID_MFA_CODE, "Invalid MFA code.")
+            raise AppError(401, ErrorCode.INVALID_MFA_CODE)
 
     def delete_mfa(
         self,
@@ -338,16 +338,12 @@ class User:
         x_backup_code: Annotated[str | None, Header()] = None,
     ) -> None:
         if not x_mfa_code and not x_backup_code:
-            raise AppError(
-                400,
-                ErrorCode.MFA_CODE_REQUIRED,
-                "X-MFA-Code or X-Backup-Code header is required.",
-            )
+            raise AppError(400, ErrorCode.MFA_CODE_REQUIRED)
 
         try:
             session.remove_mfa(x_backup_code, x_mfa_code)
         except ValueError:
-            raise AppError(401, ErrorCode.INVALID_MFA_CODE, "Invalid MFA or backup code.")
+            raise AppError(401, ErrorCode.INVALID_MFA_CODE)
 
     def delete_mfa_with_username_pass(
         self,
@@ -358,17 +354,17 @@ class User:
         user_data = self.table.find_user_by_identifier(body.username)
 
         if user_data is None:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User does not exist.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         stored_password = user_data.password
         if not stored_password or not Encryption().check_password(
             body.password,
             stored_password,
         ):
-            raise AppError(401, ErrorCode.INVALID_CREDENTIALS, "Invalid credentials.")
+            raise AppError(401, ErrorCode.INVALID_CREDENTIALS)
 
         if not user_data.mfa_verified:
-            raise AppError(400, ErrorCode.MFA_NOT_ENABLED, "MFA is not enabled for this account.")
+            raise AppError(400, ErrorCode.MFA_NOT_ENABLED)
 
         try:
             Session.remove_mfa_static(
@@ -378,7 +374,7 @@ class User:
                 x_backup_code,
             )
         except ValueError:
-            raise AppError(401, ErrorCode.INVALID_BACKUP_CODE, "Invalid backup code.")
+            raise AppError(401, ErrorCode.INVALID_BACKUP_CODE)
 
     @Session.requires_auth
     def get_settings(
@@ -415,7 +411,7 @@ class User:
         account: str | None = code_status.get("account")
 
         if not code_status["valid"] and account is None:
-            raise AppError(400, ErrorCode.INVALID_CODE, "Code is not valid.")
+            raise AppError(400, ErrorCode.INVALID_CODE)
 
         if not code_status["valid"] and account is not None:
             target = self.table.get_user(account)
@@ -423,7 +419,7 @@ class User:
             if target and target.verified:
                 logger.info("Account is already verified")
                 return
-            raise AppError(400, ErrorCode.CODE_EXPIRED, "Code is expired or invalid.")
+            raise AppError(400, ErrorCode.CODE_EXPIRED)
 
         try:
             target_account = code_status.get("account")
@@ -448,7 +444,7 @@ class User:
                     logger.warning(f"Invalid referral code {referred_by}")
 
         except FilterMatchError:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         self.codes.delete_code(code, "verification")
 
@@ -461,7 +457,7 @@ class User:
     ) -> None:
         from_url: str = self._safe_origin(request)
         if session.user.mfa_verified and not session.check_code(x_mfa_code):
-            raise AppError(401, ErrorCode.INVALID_MFA_CODE, "Invalid MFA code.")
+            raise AppError(401, ErrorCode.INVALID_MFA_CODE)
 
         email: str = self.encryption.decrypt(session.user.email)
         self.email.send_delete_code(from_url, session.user_id, email)
@@ -474,7 +470,7 @@ class User:
     ) -> YearWrapped:
         user = self.table.get_user(session.user_id)
         if user is None:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "Account not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
         this_year_timestamp = datetime(
             datetime.now(UTC).year,
             1,
@@ -515,9 +511,9 @@ class User:
                 body.domains,
             )
         except PermissionError:
-            raise AppError(403, ErrorCode.DOMAIN_NOT_OWNED, "You must own the specified domains.")
+            raise AppError(403, ErrorCode.DOMAIN_NOT_OWNED)
         except ApiKeyLimitError:
-            raise AppError(409, ErrorCode.API_KEY_LIMIT_REACHED, "Only one API key is allowed per account.")
+            raise AppError(409, ErrorCode.API_KEY_LIMIT_REACHED)
 
         return api_key
 
@@ -549,10 +545,11 @@ class User:
     ) -> str:
         key_entry = next((ak for ak in (session.user.api_keys or []) if ak.id == hash), None)
         if key_entry is None:
-            raise AppError(404, ErrorCode.API_KEY_NOT_FOUND, "API key does not exist.")
+            raise AppError(404, ErrorCode.API_KEY_NOT_FOUND)
 
         if not key_entry.string:
-            raise AppError(500, ErrorCode.INTERNAL_ERROR, "Stored API key format is invalid.")
+            # TODO: needs i18n
+            raise AppError(500, ErrorCode.INTERNAL_ERROR, message="Stored API key format is invalid.")
 
         return self.encryption.decrypt(key_entry.string)
 
@@ -564,7 +561,7 @@ class User:
         session: Session = Depends(converter.create),
     ) -> None:
         if not any(ak.id == body.hash for ak in (session.user.api_keys or [])):
-            raise AppError(404, ErrorCode.API_KEY_NOT_FOUND, "API key does not exist.")
+            raise AppError(404, ErrorCode.API_KEY_NOT_FOUND)
 
         self.table.delete_api_key(session.user.id, body.hash)
 
@@ -596,18 +593,14 @@ class User:
         session: Session = Depends(converter.create),
     ) -> None:
         if session.user.referral_code:
-            raise AppError(
-                409,
-                ErrorCode.REFERRAL_ALREADY_EXISTS,
-                "User already has a referral code.",
-            )
+            raise AppError(409, ErrorCode.REFERRAL_ALREADY_EXISTS)
 
         try:
             self.table.referrals.create(session.user_id, code)
         except ConflictingReferralCode:
-            raise AppError(409, ErrorCode.REFERRAL_CODE_TAKEN, "Referral code is already taken.")
+            raise AppError(409, ErrorCode.REFERRAL_CODE_TAKEN)
         except ValueError:
-            raise AppError(400, ErrorCode.INVALID_REFERRAL_CODE, "Invalid referral code length.")
+            raise AppError(400, ErrorCode.INVALID_REFERRAL_CODE)
 
     @Session.requires_auth
     def redeem_code(
@@ -617,19 +610,19 @@ class User:
         session: Session = Depends(converter.create),
     ) -> None:
         if not self.rewards.use(session.user_id, code):
-            raise AppError(400, ErrorCode.INVALID_CODE, "Invalid code.")
+            raise AppError(400, ErrorCode.INVALID_CODE)
 
     def verify_deletion(self, code: str) -> None:
         code_status: CodeStatus = self.codes.is_valid(code, "deletion")
 
         if not code_status["valid"]:
-            raise AppError(400, ErrorCode.INVALID_CODE, "Code is not valid.")
+            raise AppError(400, ErrorCode.INVALID_CODE)
 
         user_id: str = code_status.get("account", "")
         user_data = self.table.get_user(user_id)
 
         if user_data is None:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "Account not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         domains: list[tuple[str, TYPES]] = [
             (domain.name, domain.type) for domain in Domains.normalize_domains(user_data.domains)
@@ -656,7 +649,7 @@ class User:
         code_status: CodeStatus = self.codes.is_valid(body.code, "recovery")
 
         if not code_status["valid"]:
-            raise AppError(400, ErrorCode.INVALID_CODE, "Invalid code.")
+            raise AppError(400, ErrorCode.INVALID_CODE)
 
         password: str = self.encryption.create_password(body.password)
         username: str = code_status.get("account", "")
@@ -664,6 +657,6 @@ class User:
         Session.clear_sessions(username, self.session_table)
 
         if not self.table.set_password(username, password):
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         self.codes.delete_code(body.code, "recovery")

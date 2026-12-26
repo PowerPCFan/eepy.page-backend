@@ -3,6 +3,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any
 
+from eepy_page_i18n import t
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -87,40 +88,46 @@ class AppError(Exception):
         self,
         status_code: int,
         code: ErrorCode,
-        message: str,
         params: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
+        *,
+        message: str | None = None,
     ) -> None:
-        super().__init__(message)
+        super().__init__(message or code.value)
         self.status_code = status_code
         self.code = code
-        self.message = message
         self.params: dict[str, Any] = params if params is not None else {}
         self.headers = headers
+        self.message = message
 
 
 def build_error_payload(
     code: ErrorCode,
-    message: str,
     params: dict[str, Any] | None = None,
+    *,
+    message: str | None = None,
 ) -> dict[str, Any]:
+    resolved_params = params if params is not None else {}
+    resolved_message = message if message is not None else t(f"errors.codes.{code.value}", **resolved_params)
+
     return {
         "error": code.value,
-        "message": message,
-        "params": params if params is not None else {},
+        "message": resolved_message,
+        "params": resolved_params,
     }
 
 
 def error_response(
     status_code: int,
     code: ErrorCode,
-    message: str,
     params: dict[str, Any] | None = None,
     headers: dict[str, str] | None = None,
+    *,
+    message: str | None = None,
 ) -> JSONResponse:
     return JSONResponse(
         status_code=status_code,
-        content=build_error_payload(code, message, params),
+        content=build_error_payload(code, params, message=message),
         headers=headers,
     )
 

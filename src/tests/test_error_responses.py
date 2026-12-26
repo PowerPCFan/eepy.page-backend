@@ -38,16 +38,16 @@ if TYPE_CHECKING:
 
     from tests.conftest import TestUserFactory
 
-_STATUS_MAP: dict[int, tuple[ErrorCode, str]] = {
-    400: (ErrorCode.BAD_REQUEST, "Bad request."),
-    401: (ErrorCode.UNAUTHORIZED, "Authentication required."),
-    403: (ErrorCode.FORBIDDEN, "You do not have permission to perform this action."),
-    404: (ErrorCode.NOT_FOUND, "The requested resource was not found."),
-    405: (ErrorCode.METHOD_NOT_ALLOWED, "Method not allowed."),
-    409: (ErrorCode.CONFLICT, "The request conflicts with the current state."),
-    429: (ErrorCode.RATE_LIMITED, "Rate limit exceeded."),
-    500: (ErrorCode.INTERNAL_ERROR, "An unexpected internal error occurred."),
-    503: (ErrorCode.SERVICE_UNAVAILABLE, "The service is temporarily unavailable."),
+_STATUS_MAP: dict[int, ErrorCode] = {
+    400: ErrorCode.BAD_REQUEST,
+    401: ErrorCode.UNAUTHORIZED,
+    403: ErrorCode.FORBIDDEN,
+    404: ErrorCode.NOT_FOUND,
+    405: ErrorCode.METHOD_NOT_ALLOWED,
+    409: ErrorCode.CONFLICT,
+    429: ErrorCode.RATE_LIMITED,
+    500: ErrorCode.INTERNAL_ERROR,
+    503: ErrorCode.SERVICE_UNAVAILABLE,
 }
 
 
@@ -73,9 +73,9 @@ def _attach_handlers(app: FastAPI) -> None:
         return error_response(
             status_code=exc.status_code,
             code=exc.code,
-            message=exc.message,
             params=exc.params,
             headers=exc.headers,
+            message=exc.message,
         )
 
     @app.exception_handler(RequestValidationError)
@@ -88,60 +88,45 @@ def _attach_handlers(app: FastAPI) -> None:
         return error_response(
             status_code=400,
             code=ErrorCode.VALIDATION_ERROR,
-            message="Request validation failed.",
             params={"fields": fields},
         )
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(_request: Request, exc: StarletteHTTPException) -> JSONResponse:
-        code, default_message = _STATUS_MAP.get(
+        code = _STATUS_MAP.get(
             exc.status_code,
-            (
-                (ErrorCode.INTERNAL_ERROR, "An unexpected internal error occurred.")
-                if exc.status_code >= 500
-                else (ErrorCode.BAD_REQUEST, "Request failed.")
-            ),
+            ErrorCode.INTERNAL_ERROR if exc.status_code >= 500 else ErrorCode.BAD_REQUEST,
         )
-        message = exc.detail if isinstance(exc.detail, str) and exc.detail.strip() else default_message
+        message = exc.detail if isinstance(exc.detail, str) and exc.detail.strip() else None
         return error_response(status_code=exc.status_code, code=code, message=message)
 
     @app.exception_handler(SessionError)
     async def session_except_handler(_request: Request, _e: Exception) -> JSONResponse:
-        return error_response(401, ErrorCode.INVALID_SESSION, "Invalid or expired session.")
+        return error_response(401, ErrorCode.INVALID_SESSION)
 
     @app.exception_handler(SessionPermissonError)
     async def session_permission_except_handler(_request: Request, _e: Exception) -> JSONResponse:
-        return error_response(403, ErrorCode.FORBIDDEN, "You lack the necessary permissions to run this action.")
+        return error_response(403, ErrorCode.FORBIDDEN)
 
     @app.exception_handler(ApiError)
     async def api_except_handler(_request: Request, _e: Exception) -> JSONResponse:
-        return error_response(401, ErrorCode.INVALID_API_KEY, "Invalid API key.")
+        return error_response(401, ErrorCode.INVALID_API_KEY)
 
     @app.exception_handler(ApiRangeError)
     async def api_range_except_handler(_request: Request, e: Exception) -> JSONResponse:
         domain = getattr(e, "domain", None)
         params = {"domain": domain} if isinstance(domain, str) and domain else {}
-        return error_response(
-            403,
-            ErrorCode.API_KEY_DOMAIN_OUT_OF_SCOPE,
-            "API key cannot do operations on requested domain.",
-            params=params,
-        )
+        return error_response(403, ErrorCode.API_KEY_DOMAIN_OUT_OF_SCOPE, params=params)
 
     @app.exception_handler(ApiPermissionError)
     async def api_permission_except_handler(_request: Request, e: Exception) -> JSONResponse:
         permission = getattr(e, "permission", None)
         params = {"permission": permission} if isinstance(permission, str) and permission else {}
-        return error_response(
-            403,
-            ErrorCode.API_KEY_MISSING_PERMISSION,
-            "API key does not have the necessary permissions to perform this action.",
-            params=params,
-        )
+        return error_response(403, ErrorCode.API_KEY_MISSING_PERMISSION, params=params)
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(_request: Request, _exc: Exception) -> JSONResponse:
-        return error_response(500, ErrorCode.INTERNAL_ERROR, "An unexpected internal error occurred.")
+        return error_response(500, ErrorCode.INTERNAL_ERROR)
 
 
 def test_error_code_enum_values_are_upper_snake_case() -> None:
@@ -156,7 +141,7 @@ def test_global_exception_handlers_return_standard_envelope() -> None:
 
     @app.get("/app-error")
     def app_error_route() -> None:
-        raise AppError(409, ErrorCode.DOMAIN_ALREADY_EXISTS, "Already exists.", params={"domain": "a.eepy.page"})
+        raise AppError(409, ErrorCode.DOMAIN_ALREADY_EXISTS, params={"domain": "a.eepy.page"})
 
     @app.get("/session-error")
     def session_error_route() -> None:

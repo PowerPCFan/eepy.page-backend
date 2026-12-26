@@ -107,9 +107,9 @@ class Email:
                 {
                     "from": "noreply@mail.eepy.page",
                     "to": email,
-                    "subject": "Verify your account",
+                    "subject": "Verify your account",  # TODO: needs i18n
                     "html": verify_template.replace("{{link}}", html.escape(verify_url, quote=True)),
-                    "text": f"Go to {verify_url} to verify your account",
+                    "text": f"Go to {verify_url} to verify your account",  # TODO: needs i18n
                 },
             )
         except resend.exceptions.ResendError:
@@ -128,12 +128,12 @@ class Email:
                 {
                     "from": "noreply@mail.eepy.page",
                     "to": email,
-                    "subject": "Order completed",
+                    "subject": "Order completed",  # TODO: needs i18n
                     "html": purchase_template.replace(
                         "{{link}}",
                         html.escape(purchase_link, quote=True),
                     ).replace("{{code}}", html.escape(code)),
-                    "text": f"To activate your product, go to {purchase_link}",
+                    "text": f"To activate your product, go to {purchase_link}",  # TODO: needs i18n
                 },
             )
         except resend.exceptions.ResendError:
@@ -149,9 +149,9 @@ class Email:
                 {
                     "from": "noreply@mail.eepy.page",
                     "to": email,
-                    "subject": "Account deletion",
+                    "subject": "Account deletion",  # TODO: needs i18n
                     "html": deletion_template.replace("{{link}}", html.escape(url, quote=True)),
-                    "text": f"Go to {url} to delete your account",
+                    "text": f"Go to {url} to delete your account",  # TODO: needs i18n
                 },
             )
 
@@ -177,7 +177,7 @@ class Email:
                 {
                     "from": "noreply@mail.eepy.page",
                     "to": user_email,
-                    "subject": "Password recovery",
+                    "subject": "Password recovery",  # TODO: needs i18n
                     "html": recovery_template.replace(
                         "{{link}}",
                         f"https://www.eepy.page/account/recover?c={code}",
@@ -201,7 +201,7 @@ class Email:
                 {
                     "from": "noreply@mail.eepy.page",
                     "to": target_email,
-                    "subject": "Account termination",
+                    "subject": "Account termination",  # TODO: needs i18n
                     "html": banned_template.replace("{{reasons}}", reasons_html),
                 },
             )
@@ -226,7 +226,7 @@ class Email:
                 {
                     "from": "noreply@mail.eepy.page",
                     "to": target_email,
-                    "subject": "Domain removed",
+                    "subject": "Domain removed",  # TODO: needs i18n
                     "html": domain_delete_template.replace(
                         "{{reason}}",
                         html.escape(reason),
@@ -243,7 +243,7 @@ class Email:
                 {
                     "from": "noreply@mail.eepy.page",
                     "to": target_email,
-                    "subject": "An action on your account",
+                    "subject": "An action on your account",  # TODO: needs i18n
                     "html": admin_template.replace("{{action}}", html.escape(action)),
                 },
             )

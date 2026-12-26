@@ -409,15 +409,15 @@ class Admin:
     def delete_user(self, body: BanUser, session: Session = Depends(converter.create)) -> None:
         user_data = self.users.get_user(body.user_id)
         if user_data is None:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         try:
             status = self.admin_tools.ban_user(body.reasons, user_data, send_email=body.send_email)
         except DomainDeletionError:
-            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR, "Failed to delete domains.")
+            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
         if not status:
-            raise AppError(500, ErrorCode.INTERNAL_ERROR, "Failed to delete user.")
+            raise AppError(500, ErrorCode.INTERNAL_ERROR)
 
     @Session.requires_auth
     @Session.requires_permission(permission="account")
@@ -430,11 +430,11 @@ class Admin:
         try:
             self.admin_tools.reinstate_user(user_id, send_email=send_email)
         except UserNotExistError:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
         except ValueError:
-            raise AppError(409, ErrorCode.USER_NOT_BANNED, "User is not banned.")
+            raise AppError(409, ErrorCode.USER_NOT_BANNED)
         except DNSException:
-            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR, "Failed to recover DNS records.")
+            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
     @Session.requires_auth
     @Session.requires_permission(permission="account")
@@ -449,12 +449,12 @@ class Admin:
     ) -> None:
         target_user = self.admin_tools.get_user_details_by_id(userid)
         if not target_user:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         email: str = target_user.email
         domain_data = self.admin_tools.domains.get_domain(target_user.domains, domain, type)
         if domain_data is None:
-            raise AppError(404, ErrorCode.DOMAIN_NOT_FOUND, "Domain not found.", params={"domain": domain})
+            raise AppError(404, ErrorCode.DOMAIN_NOT_FOUND, params={"domain": domain})
 
         normalized_domain = self.admin_tools.domains.canonical_domain_name(domain)
         dns_success = self.admin_tools.dns.delete_domain(
@@ -473,14 +473,15 @@ class Admin:
                 logger.info(f"Deleted domain {domain}")
             else:
                 logger.warning("Failed to delete domain (DB)")
+                # TODO: needs i18n
                 raise AppError(
                     500,
                     ErrorCode.INTERNAL_ERROR,
-                    "Domain deleted from DNS, but database deletion failed.",
+                    message="Domain deleted from DNS, but database deletion failed.",
                 )
         else:
             logger.warning("Failed to delete domain (DNS)")
-            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR, "Failed to delete domain.")
+            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
     @Session.requires_auth
     @Session.requires_permission(permission="userdetails")
@@ -493,11 +494,11 @@ class Admin:
     ) -> dict[str, object]:
         user = self.users.get_user(user_id, find_banned=True)
         if user is None:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         domain_data = self.admin_tools.domains.get_domain(user.domains, domain, type)
         if domain_data is None:
-            raise AppError(404, ErrorCode.DOMAIN_NOT_FOUND, "Domain not found.", params={"domain": domain})
+            raise AppError(404, ErrorCode.DOMAIN_NOT_FOUND, params={"domain": domain})
 
         return {"user_id": user_id, "domain": domain_data.model_dump()}
 
@@ -510,44 +511,24 @@ class Admin:
     ) -> dict[str, object]:
         user = self.users.get_user(body.user_id, find_banned=True)
         if user is None:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         values = [value.strip() for value in body.values]
         if not values or any(value == "" for value in values):
-            raise AppError(
-                400,
-                ErrorCode.DOMAIN_INVALID_RECORD_VALUE,
-                "At least one non-empty value is required.",
-                params={"type": body.type},
-            )
+            raise AppError(400, ErrorCode.DOMAIN_INVALID_RECORD_VALUE, params={"type": body.type})
         if not self.admin_tools.dns_validation.record_name_valid(body.domain, body.type):
-            raise AppError(
-                400,
-                ErrorCode.DOMAIN_INVALID_NAME,
-                f"Invalid domain name {body.domain}.",
-                params={"domain": body.domain},
-            )
+            raise AppError(400, ErrorCode.DOMAIN_INVALID_NAME, params={"domain": body.domain})
         if not self.admin_tools.dns_validation.record_value_valid(values, body.type):
-            raise AppError(
-                400,
-                ErrorCode.DOMAIN_INVALID_RECORD_VALUE,
-                f"Invalid value for {body.type} record.",
-                params={"type": body.type},
-            )
+            raise AppError(400, ErrorCode.DOMAIN_INVALID_RECORD_VALUE, params={"type": body.type})
 
         domain_data = self.admin_tools.domains.get_domain(user.domains, body.domain, body.old_type or body.type)
         if domain_data is None:
-            raise AppError(404, ErrorCode.DOMAIN_NOT_FOUND, "Domain not found.", params={"domain": body.domain})
+            raise AppError(404, ErrorCode.DOMAIN_NOT_FOUND, params={"domain": body.domain})
         if (
             body.type != domain_data.type
             and self.admin_tools.domains.get_domain(user.domains, body.domain, body.type) is not None
         ):
-            raise AppError(
-                409,
-                ErrorCode.DOMAIN_ALREADY_EXISTS,
-                "Domain is already registered with that type.",
-                params={"domain": body.domain},
-            )
+            raise AppError(409, ErrorCode.DOMAIN_ALREADY_EXISTS, params={"domain": body.domain})
 
         if body.mode in {"both", "pdns"}:
             try:
@@ -562,7 +543,7 @@ class Admin:
                     raise DNSException(msg, {"success": False})
             except DNSException as error:
                 logger.exception("Admin DNS domain edit failed")
-                raise AppError(503, ErrorCode.DNS_SERVICE_ERROR, "PowerDNS domain update failed.") from error
+                raise AppError(503, ErrorCode.DNS_SERVICE_ERROR) from error
 
         if body.mode in {"both", "postgres", "db"}:
             try:
@@ -587,7 +568,12 @@ class Admin:
                         )
                     except DNSException:
                         logger.exception("Admin domain edit rollback failed")
-                raise AppError(500, ErrorCode.INTERNAL_ERROR, "PostgreSQL domain update failed.") from error
+                # TODO: needs i18n
+                raise AppError(
+                    500,
+                    ErrorCode.INTERNAL_ERROR,
+                    message="PostgreSQL domain update failed.",
+                ) from error
 
         return {"user_id": body.user_id, "domain": body.domain, "type": body.type, "mode": body.mode}
 
@@ -600,7 +586,7 @@ class Admin:
     ) -> AccountData:
         user_profile: AccountData | None = self.admin_tools.find_user_by_domain(domain)
         if user_profile is None:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         return user_profile
 
@@ -613,7 +599,7 @@ class Admin:
     ) -> AccountData:
         user_profile: AccountData | None = self.admin_tools.find_by_referral(referral)
         if user_profile is None:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         return user_profile
 
@@ -650,7 +636,7 @@ class Admin:
         matched_ids = self.users.find_users_by_email_hashes(email_hashes, normalized_hash, limit=50)
 
         if not matched_ids:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         profiles: list[AccountData] = []
         for matched_id in matched_ids:
@@ -659,7 +645,7 @@ class Admin:
                 profiles.append(profile)
 
         if not profiles:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         return profiles[0] if len(profiles) == 1 else profiles
 
@@ -672,7 +658,7 @@ class Admin:
     ) -> list[AccountData]:
         user_profiles: list[AccountData] | None = self.admin_tools.find_by_ips(body.ips)
         if user_profiles is None:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         return user_profiles
 
@@ -686,7 +672,7 @@ class Admin:
         user_data: AccountData | None = self.admin_tools.get_user_details_by_id(id)
 
         if not user_data:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         return user_data
 
@@ -704,10 +690,11 @@ class Admin:
                 regex=regex,
             )
         except ValueError as e:
-            raise AppError(400, ErrorCode.BAD_REQUEST, str(e) or "Invalid regex pattern.")
+            # TODO: needs i18n
+            raise AppError(400, ErrorCode.BAD_REQUEST, message=str(e) or "Invalid regex pattern.")
 
         if not user_data:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         return user_data
 
@@ -720,7 +707,7 @@ class Admin:
         session: Session = Depends(converter.create),
     ) -> None:
         if not self.admin_tools.dns.delete_domain(record, type):
-            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR, "Failed to delete record.")
+            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
     @Session.requires_auth
     @Session.requires_permission(permission="manage_permissions")
@@ -736,9 +723,10 @@ class Admin:
                 body.value,
                 send_email=body.send_email,
             ):
-                raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+                raise AppError(404, ErrorCode.USER_NOT_FOUND)
         except ValueError as error:
-            raise AppError(400, ErrorCode.BAD_REQUEST, str(error) or "Invalid permission.") from error
+            # TODO: needs i18n
+            raise AppError(400, ErrorCode.BAD_REQUEST, message=str(error) or "Invalid permission.") from error
 
     @Session.requires_auth
     @Session.requires_permission(permission="manage_permissions")
@@ -749,7 +737,7 @@ class Admin:
     ) -> None:
         user = self.users.get_user(body.user_id, find_banned=True)
         if user is None:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         self.users.grant_full_admin(body.user_id, MAX_SAFE_32BIT_INT)
 
@@ -763,7 +751,7 @@ class Admin:
     ) -> dict[str, str]:
         user = self.users.get_user(body.user_id)
         if user is None:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         original_metadata = {
             "accessed_from": user.accessed_ips,
@@ -781,7 +769,8 @@ class Admin:
             skip_mfa=True,
         )
         if not status.get("success") or not status.get("access_token") or not status.get("refresh_token"):
-            raise AppError(500, ErrorCode.INTERNAL_ERROR, "Failed to create manual login session.")
+            # TODO: needs i18n
+            raise AppError(500, ErrorCode.INTERNAL_ERROR, message="Failed to create manual login session.")
 
         refresh_token = status["refresh_token"] or ""
         refresh_id = jwt.decode(
@@ -808,19 +797,19 @@ class Admin:
                 options={"verify_signature": False, "verify_exp": False},
             )["jti"]
         except (jwt.InvalidTokenError, KeyError, TypeError):
-            raise AppError(404, ErrorCode.SESSION_NOT_FOUND, "Manual login session not found.")
+            raise AppError(404, ErrorCode.SESSION_NOT_FOUND)
 
         session_data = self.sessions.get_session(refresh_id)
         manual_login = session_data.manual_login if session_data else None
         if not isinstance(manual_login, Mapping) or manual_login.get("user_id") != body.user_id:
-            raise AppError(404, ErrorCode.SESSION_NOT_FOUND, "Manual login session not found.")
+            raise AppError(404, ErrorCode.SESSION_NOT_FOUND)
 
         metadata = manual_login.get("metadata", {})
         if isinstance(metadata, Mapping):
             self.users.restore_login_metadata(body.user_id, metadata)
 
         if not self.sessions.delete_session_pair(refresh_id):
-            raise AppError(404, ErrorCode.SESSION_NOT_FOUND, "Manual login session not found.")
+            raise AppError(404, ErrorCode.SESSION_NOT_FOUND)
 
     @Session.requires_auth
     @Session.requires_permission(permission="dns")
@@ -831,7 +820,7 @@ class Admin:
         powerdns_url = Environment.pdns_domain().rstrip("/")
         api_key = Environment.pdns_api_key()
         if not powerdns_url or not api_key:
-            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR, "PowerDNS configuration is unavailable.")
+            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
         banned_user_ids = {user.id for user in self.users.find_all(banned=True)}
         postgres_records: dict[tuple[str, str], list[tuple[str, ...]]] = defaultdict(list)
@@ -886,7 +875,7 @@ class Admin:
                         tuple(sorted(sanitize(value, record_type) for value in values)),
                     )
         except requests.RequestException as error:
-            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR, "PowerDNS request failed.") from error
+            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR) from error
 
         postgres_keys, powerdns_keys = set(postgres_records), set(powerdns_records)
 
@@ -925,7 +914,7 @@ class Admin:
         session: Session = Depends(converter.create),
     ) -> None:
         if tld not in get_args(AVAILABLE_TLDS):
-            raise AppError(400, ErrorCode.INVALID_TLD, f"Invalid TLD {tld}.", params={"tld": tld})
+            raise AppError(400, ErrorCode.INVALID_TLD, params={"tld": tld})
 
         self.admin_tools.add_domain(id, tld, send_email=send_email)  # pyright: ignore[reportArgumentType]
 
@@ -939,7 +928,7 @@ class Admin:
         session: Session = Depends(converter.create),
     ) -> None:
         if tld not in get_args(AVAILABLE_TLDS):
-            raise AppError(400, ErrorCode.INVALID_TLD, f"Invalid TLD {tld}.", params={"tld": tld})
+            raise AppError(400, ErrorCode.INVALID_TLD, params={"tld": tld})
 
         self.admin_tools.remove_domain(id, tld, send_email=send_email)  # pyright: ignore[reportArgumentType]
 
@@ -955,7 +944,7 @@ class Admin:
     @Session.requires_auth
     def can_access(self, session: Session = Depends(converter.create)) -> None:
         if not admin_is_enabled(session.user_cache_data):
-            raise AppError(403, ErrorCode.FORBIDDEN, "You do not have permission to access the admin panel.")
+            raise AppError(403, ErrorCode.FORBIDDEN)
 
     @Session.requires_auth
     @Session.requires_permission(permission="userdetails")
@@ -991,7 +980,7 @@ class Admin:
     ) -> AccountData:
         user = self.users.get_user(body.user_id, find_banned=True)
         if not user:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         self.users.update_user_risk_fields(
             body.user_id,
@@ -1001,7 +990,7 @@ class Admin:
         )
         updated_profile = self.admin_tools.get_user_details_by_id(body.user_id)
         if not updated_profile:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found after update.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
         return updated_profile
 
     @Session.requires_auth
@@ -1013,7 +1002,7 @@ class Admin:
     ) -> AccountData:
         user = self.users.get_user(body.user_id, find_banned=True)
         if not user:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         self.users.set_user_disabled(
             body.user_id,
@@ -1022,6 +1011,7 @@ class Admin:
         )
 
         if body.send_email and user.email:
+            # TODO: needs i18n
             if body.disabled:
                 action_text = "Your account has been temporarily disabled. If you believe this was done in error, please contact support@eepy.page."  # noqa: E501
             else:
@@ -1035,5 +1025,5 @@ class Admin:
 
         updated_profile = self.admin_tools.get_user_details_by_id(body.user_id)
         if not updated_profile:
-            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User not found after update.")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
         return updated_profile
