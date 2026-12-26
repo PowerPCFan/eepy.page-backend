@@ -3,9 +3,9 @@ from unittest.mock import MagicMock
 
 import pytest
 import requests
-from fastapi.exceptions import HTTPException
 
 from security.captcha import Captcha
+from server.errors import AppError, ErrorCode
 from server.routes.kofi import Kofi
 
 
@@ -33,25 +33,28 @@ class TestKofiWebhook:
         monkeypatch.delenv("KOFI_VERIFICATION_TOKEN", raising=False)
         kofi = Kofi(MagicMock(), MagicMock())
 
-        with pytest.raises(HTTPException) as exc:
+        with pytest.raises(AppError) as exc:
             kofi.webhook(MagicMock(), json.dumps({"verification_token": "submitted"}))
 
         assert exc.value.status_code == 401
+        assert exc.value.code == ErrorCode.INVALID_WEBHOOK_TOKEN
 
-    def test_invalid_webhook_json_returns_422(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_invalid_webhook_json_returns_400(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("KOFI_VERIFICATION_TOKEN", "expected-token")
         kofi = Kofi(MagicMock(), MagicMock())
 
-        with pytest.raises(HTTPException) as exc:
+        with pytest.raises(AppError) as exc:
             kofi.webhook(MagicMock(), "{invalid json")
 
-        assert exc.value.status_code == 422
+        assert exc.value.status_code == 400
+        assert exc.value.code == ErrorCode.INVALID_WEBHOOK_PAYLOAD
 
     def test_invalid_webhook_token_rejects_webhook(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("KOFI_VERIFICATION_TOKEN", "expected-token")
         kofi = Kofi(MagicMock(), MagicMock())
 
-        with pytest.raises(HTTPException) as exc:
+        with pytest.raises(AppError) as exc:
             kofi.webhook(MagicMock(), json.dumps({"verification_token": "wrong-token"}))
 
         assert exc.value.status_code == 401
+        assert exc.value.code == ErrorCode.INVALID_WEBHOOK_TOKEN

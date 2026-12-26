@@ -10,13 +10,13 @@ from enum import StrEnum
 from typing import TYPE_CHECKING
 
 import redis
-from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 
 from config.env import Environment
 from mail.email import normalize_email_address
 from security.convert import parse_headers
 from security.session import Session
+from server.errors import ErrorCode, error_response
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -561,9 +561,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             key = f"rate-limit:{policy.name}:{limit.scope}:{subject}:{int(time.time() // limit.time_window)}"
             count, retry_after = self.store.consume(key, limit.time_window)
             if count > limit.max_requests:
-                return JSONResponse(
+                return error_response(
                     status_code=429,
-                    content={"detail": "Rate limit exceeded", "retry_after": retry_after},
+                    code=ErrorCode.RATE_LIMITED,
+                    params={"retry_after": retry_after},
                     headers={"Retry-After": str(retry_after)},
                 )
         return await call_next(request)

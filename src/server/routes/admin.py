@@ -8,7 +8,6 @@ from typing import get_args
 import jwt
 import requests
 from fastapi import APIRouter, Depends, Request
-from fastapi.exceptions import HTTPException
 
 from config.env import Environment
 from database.exceptions import UserNotExistError
@@ -25,6 +24,7 @@ from security.admin_permissions import admin_is_enabled
 from security.convert import Convert
 from security.risk import FLAGGED_THRESHOLD
 from security.session import Session
+from server.errors import AppError, ErrorCode, err_doc
 from server.models.admin import (
     AdminDomainEdit,
     AdminPermissionChange,
@@ -65,8 +65,10 @@ class Admin:
             methods=["DELETE"],
             responses={
                 200: {"description": "Domain deleted"},
-                460: {"description": "Invalid session"},
-                461: {"description": "Invalid permissions"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
+                404: err_doc("User or domain not found"),
+                503: err_doc("DNS service error"),
             },
             tags=["admin"],
         )
@@ -77,9 +79,9 @@ class Admin:
             methods=["GET"],
             responses={
                 200: {"description": "Domain details returned"},
-                404: {"description": "User or domain not found"},
-                460: {"description": "Invalid session"},
-                461: {"description": "Invalid permissions"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
+                404: err_doc("User or domain not found"),
             },
             tags=["admin"],
         )
@@ -90,10 +92,13 @@ class Admin:
             methods=["PATCH"],
             responses={
                 200: {"description": "Domain updated"},
-                404: {"description": "User or domain not found"},
-                412: {"description": "Invalid domain name or value"},
-                460: {"description": "Invalid session"},
-                461: {"description": "Invalid permissions"},
+                400: err_doc("Invalid domain name or value"),
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
+                404: err_doc("User or domain not found"),
+                409: err_doc("Domain already registered with that type"),
+                500: err_doc("Database update failed"),
+                503: err_doc("DNS service error"),
             },
             tags=["admin"],
         )
@@ -104,11 +109,11 @@ class Admin:
             methods=["POST"],
             responses={
                 200: {"description": "User reinstated"},
-                404: {"description": "User not found"},
-                412: {"description": "User already unbanned"},
-                503: {"description": "Failed to recover DNS records"},
-                460: {"description": "Invalid session"},
-                461: {"description": "Invalid permissions"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
+                404: err_doc("User not found"),
+                409: err_doc("User is not banned"),
+                503: err_doc("Failed to recover DNS records"),
             },
             tags=["admin"],
         )
@@ -119,6 +124,8 @@ class Admin:
             methods=["POST"],
             responses={
                 200: {"description": "User verified"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
             },
             tags=["admin"],
         )
@@ -129,7 +136,9 @@ class Admin:
             methods=["POST"],
             responses={
                 200: {"description": "TLD added"},
-                412: {"description": "Invalid TLD"},
+                400: err_doc("Invalid TLD"),
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
             },
             tags=["admin"],
         )
@@ -139,8 +148,10 @@ class Admin:
             self.remove_tld,
             methods=["POST"],
             responses={
-                200: {"description": "TLD added"},
-                412: {"description": "Invalid TLD"},
+                200: {"description": "TLD removed"},
+                400: err_doc("Invalid TLD"),
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
             },
             tags=["admin"],
         )
@@ -151,7 +162,8 @@ class Admin:
             methods=["GET"],
             responses={
                 200: {"description": "User can access the admin panel"},
-                403: {"description": "User cant access the admin panel"},
+                401: err_doc("Invalid session"),
+                403: err_doc("User cannot access the admin panel"),
             },
             tags=["admin"],
         )
@@ -162,8 +174,10 @@ class Admin:
             methods=["DELETE"],
             responses={
                 200: {"description": "User deleted"},
-                460: {"description": "Invalid session"},
-                461: {"description": "Invalid permissions"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
+                404: err_doc("User not found"),
+                503: err_doc("Failed to delete domains"),
             },
             tags=["admin"],
         )
@@ -174,9 +188,9 @@ class Admin:
             methods=["GET"],
             responses={
                 200: {"description": "User found"},
-                404: {"description": "User not found"},
-                460: {"description": "Invalid session"},
-                461: {"description": "Invalid permissions"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
+                404: err_doc("User not found"),
             },
             tags=["admin"],
         )
@@ -186,10 +200,10 @@ class Admin:
             self.delete_dns_record,
             methods=["DELETE"],
             responses={
-                200: {"description": "User found"},
-                503: {"description": "Failed to delete record"},
-                460: {"description": "Invalid session"},
-                461: {"description": "Invalid permissions"},
+                200: {"description": "Record deleted"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
+                503: err_doc("Failed to delete record"),
             },
             tags=["admin"],
         )
@@ -200,9 +214,9 @@ class Admin:
             methods=["GET"],
             responses={
                 200: {"description": "User found"},
-                404: {"description": "User not found"},
-                460: {"description": "Invalid session"},
-                461: {"description": "Invalid permissions"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
+                404: err_doc("User not found"),
             },
             tags=["admin"],
         )
@@ -213,10 +227,10 @@ class Admin:
             methods=["GET"],
             responses={
                 200: {"description": "User found"},
-                400: {"description": "Invalid regex pattern"},
-                404: {"description": "User not found"},
-                460: {"description": "Invalid session"},
-                461: {"description": "Invalid permissions"},
+                400: err_doc("Invalid regex pattern"),
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
+                404: err_doc("User not found"),
             },
             tags=["admin"],
         )
@@ -227,9 +241,9 @@ class Admin:
             methods=["GET"],
             responses={
                 200: {"description": "User found"},
-                404: {"description": "User not found"},
-                460: {"description": "Invalid session"},
-                461: {"description": "Invalid permissions"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
+                404: err_doc("User not found"),
             },
             tags=["admin"],
         )
@@ -240,9 +254,9 @@ class Admin:
             methods=["POST"],
             responses={
                 200: {"description": "User found"},
-                404: {"description": "User not found"},
-                460: {"description": "Invalid session"},
-                461: {"description": "Invalid permissions"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
+                404: err_doc("User not found"),
             },
             tags=["admin"],
         )
@@ -253,9 +267,9 @@ class Admin:
             methods=["GET"],
             responses={
                 200: {"description": "User found"},
-                404: {"description": "User not found"},
-                460: {"description": "Invalid session"},
-                461: {"description": "Invalid permissions"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
+                404: err_doc("User not found"),
             },
             tags=["admin"],
         )
@@ -266,9 +280,10 @@ class Admin:
             methods=["PATCH"],
             responses={
                 200: {"description": "Permission changed"},
-                404: {"description": "User not found"},
-                460: {"description": "Invalid session"},
-                461: {"description": "Invalid permissions"},
+                400: err_doc("Invalid permission or value"),
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
+                404: err_doc("User not found"),
             },
             tags=["admin"],
         )
@@ -277,7 +292,12 @@ class Admin:
             "/user/full-admin",
             self.full_admin,
             methods=["POST"],
-            responses={200: {"description": "Full admin access granted"}},
+            responses={
+                200: {"description": "Full admin access granted"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
+                404: err_doc("User not found"),
+            },
             tags=["admin"],
         )
 
@@ -285,7 +305,12 @@ class Admin:
             "/user/manual-login",
             self.manual_login,
             methods=["POST"],
-            responses={200: {"description": "Manual login session created"}},
+            responses={
+                200: {"description": "Manual login session created"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
+                404: err_doc("User not found"),
+            },
             tags=["admin"],
         )
 
@@ -295,9 +320,9 @@ class Admin:
             methods=["POST"],
             responses={
                 200: {"description": "Manual login session terminated"},
-                404: {"description": "Manual login session not found"},
-                460: {"description": "Invalid session"},
-                461: {"description": "Invalid permissions"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
+                404: err_doc("Manual login session not found"),
             },
             tags=["admin"],
         )
@@ -306,7 +331,12 @@ class Admin:
             "/dns/desync",
             self.find_desync,
             methods=["GET"],
-            responses={200: {"description": "PostgreSQL/PowerDNS synchronization report"}},
+            responses={
+                200: {"description": "PostgreSQL/PowerDNS synchronization report"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
+                503: err_doc("PowerDNS unavailable"),
+            },
             tags=["admin"],
         )
 
@@ -316,9 +346,8 @@ class Admin:
             methods=["POST"],
             responses={
                 200: {"description": "Status updated"},
-                412: {"description": "Invalid status message"},
-                460: {"description": "Invalid session"},
-                461: {"description": "Invalid permissions"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
             },
             tags=["admin"],
         )
@@ -329,8 +358,8 @@ class Admin:
             methods=["POST"],
             responses={
                 200: {"description": "Status cleared"},
-                460: {"description": "Invalid session"},
-                461: {"description": "Invalid permissions"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
             },
             tags=["admin"],
         )
@@ -341,9 +370,9 @@ class Admin:
             methods=["POST"],
             responses={
                 200: {"description": "User risk updated"},
-                404: {"description": "User not found"},
-                460: {"description": "Invalid session"},
-                461: {"description": "Invalid permissions"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
+                404: err_doc("User not found"),
             },
             tags=["admin"],
         )
@@ -354,9 +383,9 @@ class Admin:
             methods=["POST"],
             responses={
                 200: {"description": "User disabled state toggled"},
-                404: {"description": "User not found"},
-                460: {"description": "Invalid session"},
-                461: {"description": "Invalid permissions"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
+                404: err_doc("User not found"),
             },
             tags=["admin"],
         )
@@ -367,8 +396,8 @@ class Admin:
             methods=["GET"],
             responses={
                 200: {"description": "List of flagged and disabled users"},
-                460: {"description": "Invalid session"},
-                461: {"description": "Invalid permissions"},
+                401: err_doc("Invalid session"),
+                403: err_doc("Invalid permissions"),
             },
             tags=["admin"],
         )
@@ -380,15 +409,15 @@ class Admin:
     def delete_user(self, body: BanUser, session: Session = Depends(converter.create)) -> None:
         user_data = self.users.get_user(body.user_id)
         if user_data is None:
-            raise HTTPException(status_code=404, detail="User not found")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         try:
             status = self.admin_tools.ban_user(body.reasons, user_data, send_email=body.send_email)
         except DomainDeletionError:
-            raise HTTPException(status_code=503, detail="Failed to delete domains")
+            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
         if not status:
-            raise HTTPException(500, detail="Failed to delete user")
+            raise AppError(500, ErrorCode.INTERNAL_ERROR)
 
     @Session.requires_auth
     @Session.requires_permission(permission="account")
@@ -401,11 +430,11 @@ class Admin:
         try:
             self.admin_tools.reinstate_user(user_id, send_email=send_email)
         except UserNotExistError:
-            raise HTTPException(status_code=404, detail="User not found")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
         except ValueError:
-            raise HTTPException(status_code=412, detail="User not banneds")
+            raise AppError(409, ErrorCode.USER_NOT_BANNED)
         except DNSException:
-            raise HTTPException(status_code=503, detail="Failed to recover DNS records")
+            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
     @Session.requires_auth
     @Session.requires_permission(permission="account")
@@ -420,12 +449,12 @@ class Admin:
     ) -> None:
         target_user = self.admin_tools.get_user_details_by_id(userid)
         if not target_user:
-            raise HTTPException(status_code=404, detail="Couldnt find a user")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         email: str = target_user.email
         domain_data = self.admin_tools.domains.get_domain(target_user.domains, domain, type)
         if domain_data is None:
-            raise HTTPException(status_code=404, detail="Domain not found")
+            raise AppError(404, ErrorCode.DOMAIN_NOT_FOUND, params={"domain": domain})
 
         normalized_domain = self.admin_tools.domains.canonical_domain_name(domain)
         dns_success = self.admin_tools.dns.delete_domain(
@@ -444,9 +473,15 @@ class Admin:
                 logger.info(f"Deleted domain {domain}")
             else:
                 logger.warning("Failed to delete domain (DB)")
+                # TODO: needs i18n
+                raise AppError(
+                    500,
+                    ErrorCode.INTERNAL_ERROR,
+                    message="Domain deleted from DNS, but database deletion failed.",
+                )
         else:
             logger.warning("Failed to delete domain (DNS)")
-            raise HTTPException(status_code=500, detail="Failed to delete domain")
+            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
     @Session.requires_auth
     @Session.requires_permission(permission="userdetails")
@@ -459,11 +494,11 @@ class Admin:
     ) -> dict[str, object]:
         user = self.users.get_user(user_id, find_banned=True)
         if user is None:
-            raise HTTPException(status_code=404, detail="User not found")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         domain_data = self.admin_tools.domains.get_domain(user.domains, domain, type)
         if domain_data is None:
-            raise HTTPException(status_code=404, detail="Domain not found")
+            raise AppError(404, ErrorCode.DOMAIN_NOT_FOUND, params={"domain": domain})
 
         return {"user_id": user_id, "domain": domain_data.model_dump()}
 
@@ -476,24 +511,24 @@ class Admin:
     ) -> dict[str, object]:
         user = self.users.get_user(body.user_id, find_banned=True)
         if user is None:
-            raise HTTPException(status_code=404, detail="User not found")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         values = [value.strip() for value in body.values]
         if not values or any(value == "" for value in values):
-            raise HTTPException(status_code=412, detail="At least one non-empty value is required")
+            raise AppError(400, ErrorCode.DOMAIN_INVALID_RECORD_VALUE, params={"type": body.type})
         if not self.admin_tools.dns_validation.record_name_valid(body.domain, body.type):
-            raise HTTPException(status_code=412, detail=f"Invalid domain name {body.domain}")
+            raise AppError(400, ErrorCode.DOMAIN_INVALID_NAME, params={"domain": body.domain})
         if not self.admin_tools.dns_validation.record_value_valid(values, body.type):
-            raise HTTPException(status_code=412, detail=f"Invalid value in {values}")
+            raise AppError(400, ErrorCode.DOMAIN_INVALID_RECORD_VALUE, params={"type": body.type})
 
         domain_data = self.admin_tools.domains.get_domain(user.domains, body.domain, body.old_type or body.type)
         if domain_data is None:
-            raise HTTPException(status_code=404, detail="Domain not found")
+            raise AppError(404, ErrorCode.DOMAIN_NOT_FOUND, params={"domain": body.domain})
         if (
             body.type != domain_data.type
             and self.admin_tools.domains.get_domain(user.domains, body.domain, body.type) is not None
         ):
-            raise HTTPException(status_code=409, detail="Domain is already registered with that type")
+            raise AppError(409, ErrorCode.DOMAIN_ALREADY_EXISTS, params={"domain": body.domain})
 
         if body.mode in {"both", "pdns"}:
             try:
@@ -508,7 +543,7 @@ class Admin:
                     raise DNSException(msg, {"success": False})
             except DNSException as error:
                 logger.exception("Admin DNS domain edit failed")
-                raise HTTPException(status_code=500, detail="PowerDNS domain update failed") from error
+                raise AppError(503, ErrorCode.DNS_SERVICE_ERROR) from error
 
         if body.mode in {"both", "postgres", "db"}:
             try:
@@ -533,7 +568,12 @@ class Admin:
                         )
                     except DNSException:
                         logger.exception("Admin domain edit rollback failed")
-                raise HTTPException(status_code=500, detail="PostgreSQL domain update failed") from error
+                # TODO: needs i18n
+                raise AppError(
+                    500,
+                    ErrorCode.INTERNAL_ERROR,
+                    message="PostgreSQL domain update failed.",
+                ) from error
 
         return {"user_id": body.user_id, "domain": body.domain, "type": body.type, "mode": body.mode}
 
@@ -546,7 +586,7 @@ class Admin:
     ) -> AccountData:
         user_profile: AccountData | None = self.admin_tools.find_user_by_domain(domain)
         if user_profile is None:
-            raise HTTPException(status_code=404, detail="User not found")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         return user_profile
 
@@ -559,7 +599,7 @@ class Admin:
     ) -> AccountData:
         user_profile: AccountData | None = self.admin_tools.find_by_referral(referral)
         if user_profile is None:
-            raise HTTPException(status_code=404, detail="User not found")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         return user_profile
 
@@ -596,7 +636,7 @@ class Admin:
         matched_ids = self.users.find_users_by_email_hashes(email_hashes, normalized_hash, limit=50)
 
         if not matched_ids:
-            raise HTTPException(status_code=404, detail="User not found (find_item)")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         profiles: list[AccountData] = []
         for matched_id in matched_ids:
@@ -605,7 +645,7 @@ class Admin:
                 profiles.append(profile)
 
         if not profiles:
-            raise HTTPException(status_code=404, detail="User not found (get profile)")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         return profiles[0] if len(profiles) == 1 else profiles
 
@@ -618,7 +658,7 @@ class Admin:
     ) -> list[AccountData]:
         user_profiles: list[AccountData] | None = self.admin_tools.find_by_ips(body.ips)
         if user_profiles is None:
-            raise HTTPException(status_code=404, detail="User not found")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         return user_profiles
 
@@ -632,7 +672,7 @@ class Admin:
         user_data: AccountData | None = self.admin_tools.get_user_details_by_id(id)
 
         if not user_data:
-            raise HTTPException(status_code=404, detail="User not found")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         return user_data
 
@@ -650,10 +690,11 @@ class Admin:
                 regex=regex,
             )
         except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
+            # TODO: needs i18n
+            raise AppError(400, ErrorCode.BAD_REQUEST, message=str(e) or "Invalid regex pattern.")
 
         if not user_data:
-            raise HTTPException(status_code=404, detail="User not found")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         return user_data
 
@@ -666,7 +707,7 @@ class Admin:
         session: Session = Depends(converter.create),
     ) -> None:
         if not self.admin_tools.dns.delete_domain(record, type):
-            raise HTTPException(status_code=503, detail="Failed to delete record")
+            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
     @Session.requires_auth
     @Session.requires_permission(permission="manage_permissions")
@@ -682,9 +723,10 @@ class Admin:
                 body.value,
                 send_email=body.send_email,
             ):
-                raise HTTPException(status_code=404, detail="User not found")
+                raise AppError(404, ErrorCode.USER_NOT_FOUND)
         except ValueError as error:
-            raise HTTPException(status_code=412, detail=str(error)) from error
+            # TODO: needs i18n
+            raise AppError(400, ErrorCode.BAD_REQUEST, message=str(error) or "Invalid permission.") from error
 
     @Session.requires_auth
     @Session.requires_permission(permission="manage_permissions")
@@ -695,7 +737,7 @@ class Admin:
     ) -> None:
         user = self.users.get_user(body.user_id, find_banned=True)
         if user is None:
-            raise HTTPException(status_code=404, detail="User not found")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         self.users.grant_full_admin(body.user_id, MAX_SAFE_32BIT_INT)
 
@@ -709,7 +751,7 @@ class Admin:
     ) -> dict[str, str]:
         user = self.users.get_user(body.user_id)
         if user is None:
-            raise HTTPException(status_code=404, detail="User not found")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         original_metadata = {
             "accessed_from": user.accessed_ips,
@@ -727,7 +769,8 @@ class Admin:
             skip_mfa=True,
         )
         if not status.get("success") or not status.get("access_token") or not status.get("refresh_token"):
-            raise HTTPException(status_code=500, detail="Failed to create manual login session")
+            # TODO: needs i18n
+            raise AppError(500, ErrorCode.INTERNAL_ERROR, message="Failed to create manual login session.")
 
         refresh_token = status["refresh_token"] or ""
         refresh_id = jwt.decode(
@@ -754,19 +797,19 @@ class Admin:
                 options={"verify_signature": False, "verify_exp": False},
             )["jti"]
         except (jwt.InvalidTokenError, KeyError, TypeError):
-            raise HTTPException(status_code=404, detail="Manual login session not found")
+            raise AppError(404, ErrorCode.SESSION_NOT_FOUND)
 
         session_data = self.sessions.get_session(refresh_id)
         manual_login = session_data.manual_login if session_data else None
         if not isinstance(manual_login, Mapping) or manual_login.get("user_id") != body.user_id:
-            raise HTTPException(status_code=404, detail="Manual login session not found")
+            raise AppError(404, ErrorCode.SESSION_NOT_FOUND)
 
         metadata = manual_login.get("metadata", {})
         if isinstance(metadata, Mapping):
             self.users.restore_login_metadata(body.user_id, metadata)
 
         if not self.sessions.delete_session_pair(refresh_id):
-            raise HTTPException(status_code=404, detail="Manual login session not found")
+            raise AppError(404, ErrorCode.SESSION_NOT_FOUND)
 
     @Session.requires_auth
     @Session.requires_permission(permission="dns")
@@ -777,7 +820,7 @@ class Admin:
         powerdns_url = Environment.pdns_domain().rstrip("/")
         api_key = Environment.pdns_api_key()
         if not powerdns_url or not api_key:
-            raise HTTPException(status_code=503, detail="PowerDNS configuration is unavailable")
+            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
         banned_user_ids = {user.id for user in self.users.find_all(banned=True)}
         postgres_records: dict[tuple[str, str], list[tuple[str, ...]]] = defaultdict(list)
@@ -832,7 +875,7 @@ class Admin:
                         tuple(sorted(sanitize(value, record_type) for value in values)),
                     )
         except requests.RequestException as error:
-            raise HTTPException(status_code=503, detail="PowerDNS request failed") from error
+            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR) from error
 
         postgres_keys, powerdns_keys = set(postgres_records), set(powerdns_records)
 
@@ -871,7 +914,7 @@ class Admin:
         session: Session = Depends(converter.create),
     ) -> None:
         if tld not in get_args(AVAILABLE_TLDS):
-            raise HTTPException(status_code=412, detail=f"Invalid TLD {tld}")
+            raise AppError(400, ErrorCode.INVALID_TLD, params={"tld": tld})
 
         self.admin_tools.add_domain(id, tld, send_email=send_email)  # pyright: ignore[reportArgumentType]
 
@@ -885,7 +928,7 @@ class Admin:
         session: Session = Depends(converter.create),
     ) -> None:
         if tld not in get_args(AVAILABLE_TLDS):
-            raise HTTPException(status_code=412, detail=f"Invalid TLD {tld}")
+            raise AppError(400, ErrorCode.INVALID_TLD, params={"tld": tld})
 
         self.admin_tools.remove_domain(id, tld, send_email=send_email)  # pyright: ignore[reportArgumentType]
 
@@ -901,7 +944,7 @@ class Admin:
     @Session.requires_auth
     def can_access(self, session: Session = Depends(converter.create)) -> None:
         if not admin_is_enabled(session.user_cache_data):
-            raise HTTPException(status_code=403, detail="Invalid permission")
+            raise AppError(403, ErrorCode.FORBIDDEN)
 
     @Session.requires_auth
     @Session.requires_permission(permission="userdetails")
@@ -937,7 +980,7 @@ class Admin:
     ) -> AccountData:
         user = self.users.get_user(body.user_id, find_banned=True)
         if not user:
-            raise HTTPException(status_code=404, detail="User not found")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         self.users.update_user_risk_fields(
             body.user_id,
@@ -947,7 +990,7 @@ class Admin:
         )
         updated_profile = self.admin_tools.get_user_details_by_id(body.user_id)
         if not updated_profile:
-            raise HTTPException(status_code=404, detail="User not found after update")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
         return updated_profile
 
     @Session.requires_auth
@@ -959,7 +1002,7 @@ class Admin:
     ) -> AccountData:
         user = self.users.get_user(body.user_id, find_banned=True)
         if not user:
-            raise HTTPException(status_code=404, detail="User not found")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         self.users.set_user_disabled(
             body.user_id,
@@ -968,6 +1011,7 @@ class Admin:
         )
 
         if body.send_email and user.email:
+            # TODO: needs i18n
             if body.disabled:
                 action_text = "Your account has been temporarily disabled. If you believe this was done in error, please contact support@eepy.page."  # noqa: E501
             else:
@@ -981,5 +1025,5 @@ class Admin:
 
         updated_profile = self.admin_tools.get_user_details_by_id(body.user_id)
         if not updated_profile:
-            raise HTTPException(status_code=404, detail="User not found after update")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
         return updated_profile

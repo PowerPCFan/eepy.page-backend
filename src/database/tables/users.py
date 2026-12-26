@@ -12,6 +12,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from config.env import Environment
 from database.exceptions import (
+    EmailDeliveryError,
     EmailException,
     InviteException,
     ReferralError,
@@ -606,9 +607,9 @@ class Users(Table[User]):
             hashed_username,
             email,
         ):
-            logger.info("Failed to send verification")
-            msg_2 = "Email already in use!"
-            raise EmailException(msg_2)
+            logger.error("Failed to send verification email for newly created user %s", hashed_username)
+            msg_2 = "Account created, but verification email could not be sent. Please try resending it."
+            raise EmailDeliveryError(msg_2)
 
         country_code = normalized_country.get("country")
         if country_code:

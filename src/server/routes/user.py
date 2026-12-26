@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Annotated, Any, cast
 
 import ipinfo
 from fastapi import APIRouter, Depends, Header, Request
-from fastapi.exceptions import HTTPException
 
 from config.env import Environment
 from database.exceptions import (
@@ -28,6 +27,7 @@ from security.encryption import Encryption
 from security.session import (
     Session,
 )
+from server.errors import AppError, ErrorCode, err_doc
 from server.models.user import (
     ApiCreationBody,
     ApiDeletion,
@@ -79,7 +79,7 @@ class User:
             methods=["GET"],
             responses={
                 200: {"description": "Settings retrieved"},
-                460: {"description": "Invalid session"},
+                401: err_doc("Invalid session"),
             },
             status_code=200,
             tags=["account"],
@@ -91,8 +91,8 @@ class User:
             methods=["POST"],
             responses={
                 200: {"description": "successfully redeemed code"},
-                412: {"description": "Invalid code"},
-                460: {"description": "Invalid session"},
+                400: err_doc("Invalid code"),
+                401: err_doc("Invalid session"),
             },
             status_code=200,
             tags=["account", "kofi"],
@@ -104,8 +104,8 @@ class User:
             methods=["POST"],
             responses={
                 200: {"description": "Email sent successfully"},
-                404: {"description": "Account does not exist"},
-                460: {"description": "Invalid session"},
+                401: err_doc("Invalid session"),
+                404: err_doc("Account does not exist"),
             },
             status_code=200,
             tags=["account"],
@@ -117,8 +117,8 @@ class User:
             methods=["POST"],
             responses={
                 200: {"description": "Verified successfully"},
-                400: {"description": "Code is invalid"},
-                404: {"description": "Account does not exist"},
+                400: err_doc("Code is invalid or expired"),
+                404: err_doc("Account does not exist"),
             },
             status_code=200,
             tags=["account"],
@@ -130,7 +130,7 @@ class User:
             methods=["DELETE"],
             responses={
                 200: {"description": "Deletion email sent"},
-                460: {"description": "Invalid session"},
+                401: err_doc("Invalid session or MFA code"),
             },
             status_code=200,
             tags=["account"],
@@ -142,8 +142,8 @@ class User:
             methods=["DELETE"],
             responses={
                 200: {"description": "Account deleted"},
-                400: {"description": "Deletion code invalid"},
-                404: {"description": "Account not found"},
+                400: err_doc("Deletion code invalid"),
+                404: err_doc("Account not found"),
             },
             status_code=200,
             tags=["account"],
@@ -163,9 +163,9 @@ class User:
             self.reset_password,
             methods=["POST"],
             responses={
-                200: {"description": "Email sent"},
-                403: {"description": "Invalid code"},
-                404: {"description": "User not found"},
+                200: {"description": "Password reset successfully"},
+                400: err_doc("Invalid code"),
+                404: err_doc("User not found"),
             },
             status_code=200,
             tags=["account"],
@@ -177,7 +177,7 @@ class User:
             methods=["GET"],
             responses={
                 200: {"description": "GDPR data sent"},
-                460: {"description": "Invalid session"},
+                401: err_doc("Invalid session"),
             },
             status_code=200,
             tags=["account", "privacy"],
@@ -189,7 +189,8 @@ class User:
             methods=["GET"],
             responses={
                 200: {"description": "Wrapped sent"},
-                460: {"description": "Invalid session"},
+                401: err_doc("Invalid session"),
+                404: err_doc("Account not found"),
             },
             status_code=200,
             tags=["account", "fun"],
@@ -201,10 +202,9 @@ class User:
             methods=["POST"],
             responses={
                 200: {"description": "Created referral"},
-                400: {"description": "Invalid code length"},
-                409: {"description": "Referral code has already been created"},
-                412: {"description": "User has already created a codee"},
-                460: {"description": "Invalid session"},
+                400: err_doc("Invalid code length"),
+                401: err_doc("Invalid session"),
+                409: err_doc("Referral code taken or user already has a referral code"),
             },
             status_code=200,
             tags=["account", "referral"],
@@ -215,9 +215,9 @@ class User:
             self.create_api_token,
             methods=["POST"],
             responses={
-                403: {"description": "User does not own requested domains"},
-                409: {"description": "Account already has an API key"},
-                460: {"description": "Invalid session"},
+                401: err_doc("Invalid session"),
+                403: err_doc("User does not own requested domains"),
+                409: err_doc("Account already has an API key"),
             },
             status_code=200,
             tags=["account", "api"],
@@ -228,7 +228,7 @@ class User:
             self.get_api_keys,
             methods=["GET"],
             responses={
-                460: {"description": "Invalid session"},
+                401: err_doc("Invalid session"),
             },
             status_code=200,
             tags=["account", "api"],
@@ -239,7 +239,9 @@ class User:
             self.get_key,
             methods=["GET"],
             responses={
-                460: {"description": "Invalid session"},
+                400: err_doc("Invalid API key format"),
+                401: err_doc("Invalid session"),
+                404: err_doc("Key does not exist"),
             },
             status_code=200,
             tags=["account", "api"],
@@ -250,8 +252,8 @@ class User:
             self.delete_api_key,
             methods=["DELETE"],
             responses={
-                404: {"description": "Key does not exist"},
-                460: {"description": "Invalid session"},
+                401: err_doc("Invalid session"),
+                404: err_doc("Key does not exist"),
             },
             status_code=200,
             tags=["account", "api"],
@@ -262,8 +264,8 @@ class User:
             self.create_mfa,
             methods=["POST"],
             responses={
-                409: {"description": "Code already exists"},
-                460: {"description": "Invalid session"},
+                401: err_doc("Invalid session"),
+                409: err_doc("MFA already enabled"),
             },
             status_code=200,
             tags=["account", "2fa"],
@@ -274,9 +276,8 @@ class User:
             self.verify_mfa_setup,
             methods=["POST"],
             responses={
-                401: {"description": "Invalid code"},
-                409: {"description": "Code already exists"},
-                460: {"description": "Invalid session"},
+                401: err_doc("Invalid session or MFA code"),
+                409: err_doc("MFA already enabled"),
             },
             status_code=200,
             tags=["account", "2fa"],
@@ -287,8 +288,8 @@ class User:
             self.delete_mfa,
             methods=["DELETE"],
             responses={
-                401: {"description": "Invalid code"},
-                460: {"description": "Invalid session"},
+                400: err_doc("MFA or backup code required"),
+                401: err_doc("Invalid session or code"),
             },
             status_code=200,
             tags=["account", "2fa"],
@@ -298,10 +299,9 @@ class User:
             self.delete_mfa_with_username_pass,
             methods=["DELETE"],
             responses={
-                401: {"description": "Invalid password"},
-                404: {"description": "Account doesnt exist"},
-                409: {"description": "Invalid recovery code"},
-                412: {"description": "MFA not enabled"},
+                400: err_doc("MFA not enabled"),
+                401: err_doc("Invalid credentials or backup code"),
+                404: err_doc("Account does not exist"),
             },
             status_code=200,
             tags=["account", "2fa"],
@@ -315,7 +315,7 @@ class User:
         session: Session = Depends(converter.create),
     ) -> MFACreation:
         if session.user.mfa_verified:
-            raise HTTPException(status_code=409, detail="MFA code already exists!")
+            raise AppError(409, ErrorCode.MFA_ALREADY_ENABLED)
         status = session.create_2fa()
         return MFACreation(app_link=status["url"], backup_codes=status["codes"])
 
@@ -326,9 +326,9 @@ class User:
         session: Session = Depends(converter.create),
     ) -> None:
         if session.user.mfa_verified:
-            raise HTTPException(status_code=409, detail="MFA code already exists!")
+            raise AppError(409, ErrorCode.MFA_ALREADY_ENABLED)
         if not session.verify_2fa(x_mfa_code):
-            raise HTTPException(status_code=401, detail="Code is invalid")
+            raise AppError(401, ErrorCode.INVALID_MFA_CODE)
 
     def delete_mfa(
         self,
@@ -338,15 +338,12 @@ class User:
         x_backup_code: Annotated[str | None, Header()] = None,
     ) -> None:
         if not x_mfa_code and not x_backup_code:
-            raise HTTPException(
-                status_code=412,
-                detail="X-MFA-Code or X-Backup-Code needs to be specified!",
-            )
+            raise AppError(400, ErrorCode.MFA_CODE_REQUIRED)
 
         try:
             session.remove_mfa(x_backup_code, x_mfa_code)
         except ValueError:
-            raise HTTPException(status_code=401, detail="Invalid code")
+            raise AppError(401, ErrorCode.INVALID_MFA_CODE)
 
     def delete_mfa_with_username_pass(
         self,
@@ -357,17 +354,17 @@ class User:
         user_data = self.table.find_user_by_identifier(body.username)
 
         if user_data is None:
-            raise HTTPException(status_code=404, detail="User does not exist")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         stored_password = user_data.password
         if not stored_password or not Encryption().check_password(
             body.password,
             stored_password,
         ):
-            raise HTTPException(status_code=401, detail="Invalid password")
+            raise AppError(401, ErrorCode.INVALID_CREDENTIALS)
 
         if not user_data.mfa_verified:
-            raise HTTPException(412, detail="User does not have MFA")
+            raise AppError(400, ErrorCode.MFA_NOT_ENABLED)
 
         try:
             Session.remove_mfa_static(
@@ -377,7 +374,7 @@ class User:
                 x_backup_code,
             )
         except ValueError:
-            raise HTTPException(status_code=409)
+            raise AppError(401, ErrorCode.INVALID_BACKUP_CODE)
 
     @Session.requires_auth
     def get_settings(
@@ -414,7 +411,7 @@ class User:
         account: str | None = code_status.get("account")
 
         if not code_status["valid"] and account is None:
-            raise HTTPException(status_code=400, detail="Code is not valid")
+            raise AppError(400, ErrorCode.INVALID_CODE)
 
         if not code_status["valid"] and account is not None:
             target = self.table.get_user(account)
@@ -422,7 +419,7 @@ class User:
             if target and target.verified:
                 logger.info("Account is already verified")
                 return
-            raise HTTPException(status_code=400, detail="Code is expired or invalid")
+            raise AppError(400, ErrorCode.CODE_EXPIRED)
 
         try:
             target_account = code_status.get("account")
@@ -447,7 +444,7 @@ class User:
                     logger.warning(f"Invalid referral code {referred_by}")
 
         except FilterMatchError:
-            raise HTTPException(status_code=404)
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         self.codes.delete_code(code, "verification")
 
@@ -460,7 +457,7 @@ class User:
     ) -> None:
         from_url: str = self._safe_origin(request)
         if session.user.mfa_verified and not session.check_code(x_mfa_code):
-            raise HTTPException(status_code=412, detail="Invalid MFA code")
+            raise AppError(401, ErrorCode.INVALID_MFA_CODE)
 
         email: str = self.encryption.decrypt(session.user.email)
         self.email.send_delete_code(from_url, session.user_id, email)
@@ -473,7 +470,7 @@ class User:
     ) -> YearWrapped:
         user = self.table.get_user(session.user_id)
         if user is None:
-            raise HTTPException(status_code=404, detail="Account not found")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
         this_year_timestamp = datetime(
             datetime.now(UTC).year,
             1,
@@ -514,9 +511,9 @@ class User:
                 body.domains,
             )
         except PermissionError:
-            raise HTTPException(403, detail="You need to own domains specified")
+            raise AppError(403, ErrorCode.DOMAIN_NOT_OWNED)
         except ApiKeyLimitError:
-            raise HTTPException(409, detail="Only one API key is allowed per account")
+            raise AppError(409, ErrorCode.API_KEY_LIMIT_REACHED)
 
         return api_key
 
@@ -548,10 +545,11 @@ class User:
     ) -> str:
         key_entry = next((ak for ak in (session.user.api_keys or []) if ak.id == hash), None)
         if key_entry is None:
-            raise HTTPException(status_code=404, detail="Key does not exist!")
+            raise AppError(404, ErrorCode.API_KEY_NOT_FOUND)
 
         if not key_entry.string:
-            raise HTTPException(status_code=412, detail="Wrong API key format!")
+            # TODO: needs i18n
+            raise AppError(500, ErrorCode.INTERNAL_ERROR, message="Stored API key format is invalid.")
 
         return self.encryption.decrypt(key_entry.string)
 
@@ -563,7 +561,7 @@ class User:
         session: Session = Depends(converter.create),
     ) -> None:
         if not any(ak.id == body.hash for ak in (session.user.api_keys or [])):
-            raise HTTPException(status_code=404, detail="Key does not exist")
+            raise AppError(404, ErrorCode.API_KEY_NOT_FOUND)
 
         self.table.delete_api_key(session.user.id, body.hash)
 
@@ -595,17 +593,14 @@ class User:
         session: Session = Depends(converter.create),
     ) -> None:
         if session.user.referral_code:
-            raise HTTPException(
-                status_code=412,
-                detail="User already has referral code!",
-            )
+            raise AppError(409, ErrorCode.REFERRAL_ALREADY_EXISTS)
 
         try:
             self.table.referrals.create(session.user_id, code)
         except ConflictingReferralCode:
-            raise HTTPException(status_code=409, detail="Referral code taken")
+            raise AppError(409, ErrorCode.REFERRAL_CODE_TAKEN)
         except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid code length")
+            raise AppError(400, ErrorCode.INVALID_REFERRAL_CODE)
 
     @Session.requires_auth
     def redeem_code(
@@ -615,19 +610,19 @@ class User:
         session: Session = Depends(converter.create),
     ) -> None:
         if not self.rewards.use(session.user_id, code):
-            raise HTTPException(status_code=412, detail="Invalid code!")
+            raise AppError(400, ErrorCode.INVALID_CODE)
 
     def verify_deletion(self, code: str) -> None:
         code_status: CodeStatus = self.codes.is_valid(code, "deletion")
 
         if not code_status["valid"]:
-            raise HTTPException(status_code=400, detail="Code is not valid")
+            raise AppError(400, ErrorCode.INVALID_CODE)
 
         user_id: str = code_status.get("account", "")
         user_data = self.table.get_user(user_id)
 
         if user_data is None:
-            raise HTTPException(status_code=404, detail="Account not found")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         domains: list[tuple[str, TYPES]] = [
             (domain.name, domain.type) for domain in Domains.normalize_domains(user_data.domains)
@@ -654,7 +649,7 @@ class User:
         code_status: CodeStatus = self.codes.is_valid(body.code, "recovery")
 
         if not code_status["valid"]:
-            raise HTTPException(status_code=403, detail="Invalid code")
+            raise AppError(400, ErrorCode.INVALID_CODE)
 
         password: str = self.encryption.create_password(body.password)
         username: str = code_status.get("account", "")
@@ -662,6 +657,6 @@ class User:
         Session.clear_sessions(username, self.session_table)
 
         if not self.table.set_password(username, password):
-            raise HTTPException(status_code=404, detail="Invalid user")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
         self.codes.delete_code(body.code, "recovery")

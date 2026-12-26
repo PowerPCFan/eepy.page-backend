@@ -140,7 +140,9 @@ def test_limit_exhaustion_returns_retry_after(redis_store: RedisStore) -> None:
         limited = client.post("/login")
 
     assert limited.status_code == 429
-    assert limited.json()["detail"] == "Rate limit exceeded"
+    body = limited.json()
+    assert body["error"] == "RATE_LIMITED"
+    assert body["params"]["retry_after"] > 0
     assert int(limited.headers["Retry-After"]) > 0
 
 

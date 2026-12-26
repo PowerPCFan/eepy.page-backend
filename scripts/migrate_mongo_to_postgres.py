@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# ruff: noqa
+# type: ignore
+
 """One-time migration script from MongoDB to PostgreSQL (SQLModel).
 
 Guarantees:

@@ -2,7 +2,6 @@ import logging
 import time
 
 from fastapi import APIRouter, Depends
-from fastapi.exceptions import HTTPException
 
 from database.exceptions import SubdomainError, UserNotExistError
 from database.tables.domains import DomainRecord, Domains
@@ -16,7 +15,9 @@ from dns_.validation import Validation
 from security.admin_permissions import admin_is_enabled
 from security.api import Api, ApiPermission
 from security.convert import ConvertAPI
+from server.errors import AppError, ErrorCode, err_doc
 from server.models.domain import DomainType
+from server.routes.domain import modify_domain_record
 
 converter: ConvertAPI = ConvertAPI()
 logger: logging.Logger = logging.getLogger("eepy.page")
@@ -47,15 +48,12 @@ class API:
             status_code=200,
             responses={
                 200: {"description": "Domain created"},
-                400: {"description": "Invalid domain name"},
-                403: {
-                    "description": "Domain missing for subdomain (e.g: a.b.eepy.page needs b.eepy.page registered)",
-                },
-                405: {"description": "Domain limit exceeded"},
-                409: {"description": "Domain already in use"},
-                412: {"description": "Invalid DNS record type"},
-                460: {"description": "Invalid API key"},
-                462: {"description": "Invalid API key permissions ('register' needed)"},
+                400: err_doc("Invalid domain name, record type, or record value"),
+                401: err_doc("Invalid API key"),
+                403: err_doc("Missing permission, TLD not owned, or parent subdomain required"),
+                409: err_doc("Domain already exists, reserved, unavailable, or limit reached"),
+                500: err_doc("Domain database update failed"),
+                503: err_doc("DNS service error"),
             },
             tags=["api", "domain"],
         )
@@ -67,13 +65,11 @@ class API:
             status_code=200,
             responses={
                 200: {"description": "Domain modified"},
-                403: {"description": "User does not own domain"},
-                412: {"description": "Invalid record name or value"},
-                460: {"description": "Invalid API key"},
-                461: {
-                    "description": "API key cannot do operations on requested domain",
-                },
-                462: {"description": "Invalid API key permissions ('content' needed)"},
+                400: err_doc("Invalid record name or value"),
+                401: err_doc("Invalid API key"),
+                403: err_doc("Missing permission, domain out of scope, or domain not owned"),
+                409: err_doc("Domain already exists with target type"),
+                503: err_doc("DNS service error"),
             },
             tags=["api", "domain"],
         )
@@ -86,7 +82,7 @@ class API:
             description="Check whether a domain is available. No authentication required",
             responses={
                 200: {"description": "Domain is available"},
-                409: {"description": "Domain is not available"},
+                409: err_doc("Domain is not available"),
             },
             tags=["api", "domain"],
         )
@@ -98,8 +94,8 @@ class API:
             status_code=200,
             responses={
                 200: {"description": "Retrieved domains"},
-                460: {"description": "Invalid API"},
-                461: {"description": "Invalid API permissions"},
+                401: err_doc("Invalid API key"),
+                403: err_doc("Missing API key permission ('list' needed)"),
             },
             tags=["api", "domain"],
         )
@@ -111,16 +107,10 @@ class API:
             status_code=200,
             responses={
                 200: {"description": "Domain deleted successfully"},
-                400: {"description": "Cannot delete domain while subdomains exist"},
-                403: {"description": "Domain does not exist, or user does not own it."},
-                404: {
-                    "description": "Domain type couldn't be fetched, specify the type using the query parameter `type`",
-                },
-                460: {"description": "Invalid session"},
-                461: {
-                    "description": "API key cannot do operations on requested domain",
-                },
-                462: {"description": "Invalid API key permissions ('delete' needed)"},
+                401: err_doc("Invalid API key"),
+                403: err_doc("Missing permission, domain out of scope, or domain not owned"),
+                404: err_doc("Domain type could not be fetched; specify `type` query param"),
+                409: err_doc("Cannot delete domain while subdomains exist"),
             },
             tags=["api", "domain"],
         )
@@ -132,6 +122,7 @@ class API:
             status_code=200,
             responses={
                 200: {"description": "Returns a list of intents which the key has"},
+                401: err_doc("Invalid API key"),
             },
         )
 
@@ -142,8 +133,9 @@ class API:
             status_code=200,
             responses={
                 200: {"description": "User data retrieved"},
-                404: {"description": "Failed to load user data"},
-                462: {"description": "API key cannot do this ('userdetails' needed)"},
+                401: err_doc("Invalid API key"),
+                403: err_doc("Missing API key permission ('userdetails' needed)"),
+                404: err_doc("Failed to load user data"),
             },
             tags=["api", "user"],
         )
@@ -154,17 +146,17 @@ class API:
     @Api.requires_permission("register")
     def register(self, body: DomainType, api: Api = Depends(converter.create)) -> None:  # noqa: C901, PLR0912
         if not body.values or not self.dns_validation.record_value_valid(body.values, body.type):
-            raise HTTPException(status_code=412, detail=f"Invalid value in {body.values}")
+            raise AppError(400, ErrorCode.DOMAIN_INVALID_RECORD_VALUE, params={"type": body.type})
 
         user = api.user
         can_user_register = self.dns_validation.can_user_register(body.domain, user)
         tld = Domains.separate_domain_into_parts(body.domain)[-1]
 
         if tld not in user.owned_tlds:
-            raise HTTPException(status_code=401, detail=f"User must purchase TLD {tld} before registering this domain")
+            raise AppError(403, ErrorCode.TLD_NOT_OWNED, params={"tld": tld})
 
         if not can_user_register.success:
-            raise HTTPException(status_code=405, detail=can_user_register.comment)
+            raise AppError(409, ErrorCode.DOMAIN_LIMIT_REACHED)
 
         try:
             is_domain_available: bool = self.dns_validation.is_free(
@@ -175,30 +167,31 @@ class API:
                 user_is_admin=admin_is_enabled(user),
             )
         except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid record name")
+            raise AppError(400, ErrorCode.DOMAIN_INVALID_NAME, params={"domain": body.domain})
         except DNSException as e:
-            raise HTTPException(status_code=412, detail=f"Invalid type {e.type_}")
+            raise AppError(400, ErrorCode.DOMAIN_INVALID_RECORD_TYPE, params={"type": e.type_ or body.type})
         except SubdomainError as e:
-            raise HTTPException(
-                status_code=403,
-                detail=f"You need to own {e.required_domain} before registering {body.domain}",
+            raise AppError(
+                403,
+                ErrorCode.PARENT_DOMAIN_REQUIRED,
+                params={"required_domain": e.required_domain, "domain": body.domain},
             )
         except DomainExistsError:
-            raise HTTPException(status_code=409, detail="Domain is already registered")
+            raise AppError(409, ErrorCode.DOMAIN_ALREADY_EXISTS, params={"domain": body.domain})
         except ReservedDomainError:
-            raise HTTPException(status_code=409, detail="Domain is unavailable")
+            raise AppError(409, ErrorCode.DOMAIN_RESERVED, params={"domain": body.domain})
 
         if not is_domain_available:
-            raise HTTPException(status_code=409, detail="Domain is not available")
+            raise AppError(409, ErrorCode.DOMAIN_UNAVAILABLE, params={"domain": body.domain})
 
         try:
             domain_exists_in_dns = self.dns.record_exists(body.domain, body.type)
         except DNSException:
             logger.exception("DNSException occurred while checking existing DNS records:")
-            raise HTTPException(status_code=500, detail="DNS availability check failed")
+            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
         if domain_exists_in_dns:
-            raise HTTPException(status_code=409, detail="Domain is already registered")
+            raise AppError(409, ErrorCode.DOMAIN_ALREADY_EXISTS, params={"domain": body.domain})
 
         try:
             self.dns.register_domain(
@@ -209,7 +202,7 @@ class API:
             )
         except DNSException:
             logger.exception("DNSException occurred during domain registration:")
-            raise HTTPException(status_code=500, detail="DNS Registration failed")
+            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
         try:
             self.domains.add_domain(
@@ -224,7 +217,8 @@ class API:
         except Exception:
             logger.exception("Failed to save domain in PostgreSQL; rolling back PowerDNS record")
             self.dns.delete_domain(body.domain, body.type)
-            raise HTTPException(status_code=500, detail="Domain database update failed")
+            # TODO: needs i18n
+            raise AppError(500, ErrorCode.INTERNAL_ERROR, message="Domain database update failed.")
 
     @Api.requires_auth
     @Api.requires_permission("modify")
@@ -233,66 +227,13 @@ class API:
         body: DomainType,
         api: Api = Depends(converter.create),
     ) -> None:
-        if not self.dns_validation.record_name_valid(body.domain, body.type):
-            raise HTTPException(
-                status_code=412,
-                detail=f"Invalid domain name {body.domain}",
-            )
-
-        if not self.dns_validation.record_value_valid(body.values, body.type):
-            raise HTTPException(
-                status_code=412,
-                detail=f"Invalid value in {body.values}",
-            )
-
-        user = api.user
-        if not self.dns_validation.user_owns_domain(
-            api.user_id,
-            body.domain,
-            body.old_type or body.type,
-            user,
-        ):
-            raise HTTPException(
-                status_code=403,
-                detail=f"You do not own the domain {body.domain}",
-            )
-
-        domain_data = self.domains.get_domain(
-            user.domains,
-            body.domain,
-            body.old_type or body.type,
-        )
-        if domain_data is None:
-            raise HTTPException(status_code=403, detail=f"You do not own the domain {body.domain}")
-
-        if body.type != domain_data.type and self.domains.get_domain(
-            user.domains,
-            body.domain,
-            body.type,
-        ):
-            raise HTTPException(status_code=409, detail="Domain is already registered")
-
-        try:
-            self.dns.modify_domain(
-                values=body.values,
-                type=body.type,
-                old_type=domain_data.type,
-                domain=body.domain,
-                user_id=api.user_id,
-            )
-
-        except ValueError:  # domain id is corrupt
-            logger.exception(f"Domain valueerror {body.domain} is corrupted")
-        except DNSException as e:
-            print(e.json)
-            raise HTTPException(status_code=500)
-
-        self.domains.modify_domain(
-            api.user_id,
-            body.domain,
-            value=body.values,
-            type=body.type,
-            old_type=domain_data.type,
+        modify_domain_record(
+            self.domains,
+            self.dns,
+            self.dns_validation,
+            body,
+            user=api.user,
+            user_id=api.user_id,
         )
 
     @Api.requires_auth
@@ -307,40 +248,26 @@ class API:
         if type is None:
             domain_data = self.domains.get_domain(user_domains, domain)
             if domain_data is None:
-                raise HTTPException(
-                    status_code=404,
-                    detail="Domain type could not be fetched. Please specify it manually with the `type` query param",
-                )
+                raise AppError(404, ErrorCode.DOMAIN_TYPE_REQUIRED, params={"domain": domain})
             type = domain_data.type
 
         if user_domains and self.domains.will_domain_be_removed(user_domains, domain, type):
             subdomains = self.domains.get_child_subdomains(user_domains, domain)
             if subdomains:
-                preview = ", ".join(subdomains[:3])
-                if len(subdomains) > 3:  # noqa: PLR2004
-                    preview = f"{preview}, and {len(subdomains) - 3} more"
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Cannot delete domain while subdomains exist ({preview}). Please delete subdomains first.",
+                raise AppError(
+                    409,
+                    ErrorCode.DOMAIN_HAS_SUBDOMAINS,
+                    params={"domain": domain, "subdomains": subdomains},
                 )
 
         if self.domains.get_domain(user_domains, domain, type) is None:
-            raise HTTPException(
-                status_code=403,
-                detail="Domain does not exist, or user does not own it.",
-            )
+            raise AppError(403, ErrorCode.DOMAIN_NOT_OWNED, params={"domain": domain})
 
         if not self.dns.delete_domain(domain, type):
-            raise HTTPException(
-                status_code=403,
-                detail="DNS deletion failed: maybe the domain doesnt exist? Try specifying a type manually",
-            )
+            raise AppError(503, ErrorCode.DNS_SERVICE_ERROR)
 
         if not self.domains.delete_domain(api.user_id, domain, type):
-            raise HTTPException(
-                status_code=403,
-                detail="Domain does not exist, or user does not own it.",
-            )
+            raise AppError(403, ErrorCode.DOMAIN_NOT_OWNED, params={"domain": domain})
 
     @Api.requires_auth
     @Api.requires_permission("list")
@@ -352,10 +279,7 @@ class API:
 
     def is_available(self, name: str) -> None:
         if not self.dns_validation.is_free(name, "A", {}, raise_exceptions=False):
-            raise HTTPException(
-                status_code=409,
-                detail=f"Domain {name} is not available",
-            )
+            raise AppError(409, ErrorCode.DOMAIN_UNAVAILABLE, params={"domain": name})
 
     @Api.requires_auth
     @Api.requires_permission("userdetails")
@@ -363,7 +287,7 @@ class API:
         try:
             return self.table.get_user_profile(api.user_id, self.sessions)
         except UserNotExistError:
-            raise HTTPException(status_code=404, detail="Could not find user")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND)
 
     @Api.requires_auth
     def get_key_intents(

@@ -6,6 +6,10 @@ class EmailException(Exception):
     pass
 
 
+class EmailDeliveryError(Exception):
+    pass
+
+
 class UsernameException(Exception):
     pass
 

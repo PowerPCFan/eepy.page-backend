@@ -4,13 +4,17 @@ import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 import sentry_sdk
 from dotenv import load_dotenv
 from eepy_page_i18n import resolve_request_locale, set_current_locale
 from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from config.env import Environment
 from database.cleanup import start_expired_cleanup_loop
@@ -29,6 +33,7 @@ from security.api import ApiError, ApiPermissionError, ApiRangeError
 from security.encryption import Encryption
 from security.rate_limit import RateLimitMiddleware, create_store
 from security.session import SessionError, SessionPermissonError
+from server.errors import AppError, ErrorCode, error_response
 from server.routes.admin import Admin
 from server.routes.api import API
 from server.routes.auth import Auth
@@ -88,7 +93,6 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Auth-Error"],
 )
 
 
@@ -174,48 +178,168 @@ async def status() -> JSONResponse:
     return JSONResponse(status_code=200, content=content)
 
 
+_HTTP_STATUS_CODE_MAP: dict[int, ErrorCode] = {
+    400: ErrorCode.BAD_REQUEST,
+    401: ErrorCode.UNAUTHORIZED,
+    403: ErrorCode.FORBIDDEN,
+    404: ErrorCode.NOT_FOUND,
+    405: ErrorCode.METHOD_NOT_ALLOWED,
+    409: ErrorCode.CONFLICT,
+    429: ErrorCode.RATE_LIMITED,
+    500: ErrorCode.INTERNAL_ERROR,
+    503: ErrorCode.SERVICE_UNAVAILABLE,
+}
+
+
+@app.exception_handler(AppError)
+async def app_error_handler(_request: Request, exc: AppError) -> JSONResponse:
+    return error_response(
+        status_code=exc.status_code,
+        code=exc.code,
+        params=exc.params,
+        headers=exc.headers,
+        message=exc.message,
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    fields: list[dict[str, str]] = []
+
+    for err in exc.errors():
+        err: dict[str, Any]
+        loc = ".".join(str(part) for part in err.get("loc", ()))
+        msg = str(err.get("msg", "Invalid value")).removeprefix("Value error, ")
+        fields.append(
+            {
+                "field": loc,
+                "type": str(err.get("type", "invalid")),
+                "message": msg,
+            },
+        )
+
+    return error_response(
+        status_code=400,
+        code=ErrorCode.VALIDATION_ERROR,
+        params={"fields": fields},
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(_request: Request, exc: StarletteHTTPException) -> JSONResponse:
+    code = _HTTP_STATUS_CODE_MAP.get(
+        exc.status_code,
+        ErrorCode.INTERNAL_ERROR if exc.status_code >= 500 else ErrorCode.BAD_REQUEST,  # noqa: PLR2004
+    )
+
+    message = exc.detail if isinstance(exc.detail, str) and exc.detail.strip() else None
+    headers = dict(exc.headers) if exc.headers else None
+
+    return error_response(
+        status_code=exc.status_code,
+        code=code,
+        headers=headers,
+        message=message,
+    )
+
+
 @app.exception_handler(SessionError)
 async def session_except_handler(_request: Request, e: Exception) -> JSONResponse:
     logger.warning(e.args)
-    return JSONResponse(status_code=460, content={"message": "Invalid session"})
+    return error_response(
+        status_code=401,
+        code=ErrorCode.INVALID_SESSION,
+    )
 
 
 @app.exception_handler(SessionPermissonError)
 async def session_permission_except_handler(_request: Request, _e: Exception) -> JSONResponse:
-    return JSONResponse(
-        status_code=461,
-        content={"message": "You lack the necessary permissions to run this action"},
+    return error_response(
+        status_code=403,
+        code=ErrorCode.FORBIDDEN,
     )
 
 
 @app.exception_handler(ApiError)
 async def api_except_handler(_request: Request, e: Exception) -> JSONResponse:
-    return JSONResponse(
-        status_code=460,
-        content={"message": "Invalid API key", "detail": e.args},
+    logger.warning(e.args)
+    return error_response(
+        status_code=401,
+        code=ErrorCode.INVALID_API_KEY,
     )
 
 
 @app.exception_handler(ApiRangeError)
 async def api_range_except_handler(_request: Request, e: Exception) -> JSONResponse:
-    return JSONResponse(
-        status_code=461,
-        content={
-            "message": "API key cannot do operations on requested domain",
-            "detail": e.args,
-        },
+    logger.warning(e.args)
+    domain = getattr(e, "domain", None)
+    params = {"domain": domain} if isinstance(domain, str) and domain else {}
+    return error_response(
+        status_code=403,
+        code=ErrorCode.API_KEY_DOMAIN_OUT_OF_SCOPE,
+        params=params,
     )
 
 
 @app.exception_handler(ApiPermissionError)
 async def api_permission_except_handler(_request: Request, e: Exception) -> JSONResponse:
-    return JSONResponse(
-        status_code=462,
-        content={
-            "message": "API key does not have the necessary permissions to perform this action",
-            "detail": e.args,
-        },
+    logger.warning(e.args)
+    permission = getattr(e, "permission", None)
+    params = {"permission": permission} if isinstance(permission, str) and permission else {}
+    return error_response(
+        status_code=403,
+        code=ErrorCode.API_KEY_MISSING_PERMISSION,
+        params=params,
     )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    logger.exception("Unhandled exception for %s %s", request.method, request.url.path)  # noqa: LOG004
+    sentry_sdk.capture_exception(exc)
+    return error_response(
+        status_code=500,
+        code=ErrorCode.INTERNAL_ERROR,
+    )
+
+
+def custom_openapi() -> dict:
+    if app.openapi_schema:
+        return app.openapi_schema
+
+    openapi_schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        description=app.description,
+        routes=app.routes,
+        tags=tags_metadata,
+    )
+
+    api_error_ref = {"$ref": "#/components/schemas/ApiErrorResponse"}
+    for path_item in openapi_schema.get("paths", {}).values():
+        for operation in path_item.values():
+            if not isinstance(operation, dict):
+                continue
+            responses = operation.get("responses")
+            if isinstance(responses, dict) and "422" in responses:
+                responses.pop("422", None)
+                responses.setdefault(
+                    "400",
+                    {
+                        "description": "Bad request or validation error",
+                        "content": {"application/json": {"schema": api_error_ref}},
+                    },
+                )
+
+    schemas = openapi_schema.get("components", {}).get("schemas", {})
+    schemas.pop("HTTPValidationError", None)
+    schemas.pop("ValidationError", None)
+
+    app.openapi_schema = openapi_schema
+    return app.openapi_schema
+
+
+app.openapi = custom_openapi
 
 
 # TODO: fix deprecated event, also make this less janky

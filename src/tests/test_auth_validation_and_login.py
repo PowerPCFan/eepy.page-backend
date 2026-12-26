@@ -1,6 +1,5 @@
 from typing import TYPE_CHECKING
 
-from fastapi import HTTPException
 import pytest
 from starlette.requests import Request
 
@@ -19,6 +18,7 @@ from database.tables.users import Users
 from dns_.dns import DNS
 from mail.email import Email, normalize_email_address
 from security.encryption import Encryption
+from server.errors import AppError, ErrorCode
 from server.models.user import LoginRequest, MfaRecovery
 from server.routes.auth import Auth, username_regex
 from server.routes.user import User as UserRoutes
@@ -317,7 +317,7 @@ def test_login_route_ordering_email_login_and_mfa_gate(
 
     req = Request({"type": "http", "headers": [(b"user-agent", b"pytest")], "client": ("198.51.100.77", 12345)})
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(AppError) as exc_info:
         auth.login(
             req,
             LoginRequest(username="disabled_acc", password="wrong-password"),
@@ -325,18 +325,19 @@ def test_login_route_ordering_email_login_and_mfa_gate(
             x_device_id="dev-attacker",
         )
     assert exc_info.value.status_code == 401
+    assert exc_info.value.code == ErrorCode.INVALID_CREDENTIALS
     assert users.ip_activity.find_all() == []
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(AppError) as exc_info:
         auth.login(
             req,
             LoginRequest(username="disabled_acc", password="correct-horse"),
             x_captcha_code="ok",
         )
     assert exc_info.value.status_code == 403
-    assert (exc_info.value.headers or {}).get("X-Auth-Error") == "account_disabled"
+    assert exc_info.value.code == ErrorCode.ACCOUNT_DISABLED
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(AppError) as exc_info:
         auth.login(
             req,
             LoginRequest(username="mfa_acc", password="correct-horse"),
@@ -344,7 +345,8 @@ def test_login_route_ordering_email_login_and_mfa_gate(
             x_mfa_code=None,
             x_device_id="dev-mfa-test",
         )
-    assert exc_info.value.status_code == 412
+    assert exc_info.value.status_code == 401
+    assert exc_info.value.code == ErrorCode.MFA_REQUIRED
     assert users.ip_activity.find_all() == []
     stored_mfa = users.get_by_id(mfa_user.id)
     assert stored_mfa is not None
@@ -444,29 +446,32 @@ def test_password_and_mfa_recovery_by_username_and_email_and_password_first_orde
     )
     req = Request({"type": "http", "headers": [], "client": ("198.51.100.1", 50000)})
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(AppError) as exc_info:
         user_routes.delete_mfa_with_username_pass(
             req,
             MfaRecovery(username="nomfauser", password="wrong-password"),
             x_backup_code="backup-code-1111",
         )
     assert exc_info.value.status_code == 401
+    assert exc_info.value.code == ErrorCode.INVALID_CREDENTIALS
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(AppError) as exc_info:
         user_routes.delete_mfa_with_username_pass(
             req,
             MfaRecovery(username="oauth_only", password="any-password"),
             x_backup_code="backup-code-1111",
         )
     assert exc_info.value.status_code == 401
+    assert exc_info.value.code == ErrorCode.INVALID_CREDENTIALS
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(AppError) as exc_info:
         user_routes.delete_mfa_with_username_pass(
             req,
             MfaRecovery(username="nomfauser", password="my-secret-pass"),
             x_backup_code="backup-code-1111",
         )
-    assert exc_info.value.status_code == 412
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.code == ErrorCode.MFA_NOT_ENABLED
 
     user_routes.delete_mfa_with_username_pass(
         req,

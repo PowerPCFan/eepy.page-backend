@@ -12,7 +12,7 @@ from pydantic import (
 )
 
 from dns_.types import TYPES
-from security.admin_permissions import ADMIN_PERMISSION_NAMES
+from security.admin_permissions import ADMIN_PERMISSION_NAMES, FEATURE_NAMES
 
 
 class BanUser(BaseModel):
@@ -65,7 +65,7 @@ class AdminPermissionChange(BaseModel):
 
     @field_validator("permission")
     def validate_permission(cls, permission: str) -> str:  # noqa: N805
-        valid_permissions = {"enabled", "max_domains", "max_subdomains", *ADMIN_PERMISSION_NAMES}
+        valid_permissions = {"enabled", "max_domains", "max_subdomains", *ADMIN_PERMISSION_NAMES, *FEATURE_NAMES}
         if permission not in valid_permissions:
             msg = f"Invalid permission '{permission}'"
             raise ValueError(msg)
@@ -93,7 +93,7 @@ class AdminPermissionChange(BaseModel):
             msg_1 = "Permission value must be an integer"
             raise ValueError(msg_1)
 
-        if permission == "enabled" or permission in ADMIN_PERMISSION_NAMES:
+        if permission == "enabled" or permission in ADMIN_PERMISSION_NAMES or permission in FEATURE_NAMES:
             if isinstance(value, bool):
                 return self
             if isinstance(value, int):

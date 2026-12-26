@@ -81,18 +81,16 @@ class DNS:
         )
 
         if not request.ok:
-            logger.error(f"Failed to check existing PowerDNS records for {domain}. {request.json()}")
+            err_payload = self._safe_json(request)
+            logger.error(f"Failed to check existing PowerDNS records for {domain}. {err_payload}")
             if not self.key:
                 logger.critical("API key not defined!")
 
             msg = "Failed to check existing DNS records"
-            raise DNSException(msg, request.json())
+            raise DNSException(msg, err_payload)
 
-        for rrset in request.json().get("rrsets", []):
-            if rrset.get("name") == fqdn and rrset.get("type") == type:
-                return True
-
-        return False
+        data = self._safe_json(request)
+        return any(rrset.get("name") == fqdn and rrset.get("type") == type for rrset in data.get("rrsets", []))
 
     def modify_domain(
         self,
@@ -116,21 +114,26 @@ class DNS:
             DNSException: If the request to modify the DNS record fails.
         """
 
-        if type != old_type:
-            success = self.delete_domain(domain, old_type)
-            if not success:
-                msg = "DNS Modification failed"
-                raise DNSException(msg, json={"success": success})
-
         (name, tld) = Domains.separate_domain_into_parts(domain)
+        fqdn = name + f".{tld}."
 
         logger.debug(f"Modifying domain {name} tld {tld}")
 
-        # PowerDNS will complain if these two are not present.
+        rrsets: list[RRSet | dict[str, Any]] = []
+        if type != old_type:
+            rrsets.append(
+                {
+                    "changetype": "DELETE",
+                    "name": fqdn,
+                    "type": old_type,
+                    "records": [],
+                },
+            )
 
+        # PowerDNS will complain if these two are not present.
         rrset: RRSet = {
             "changetype": "REPLACE",
-            "name": name + f".{tld}.",
+            "name": fqdn,
             "ttl": 300,
             "type": type,
             "records": [],
@@ -146,21 +149,24 @@ class DNS:
                 },
             )
 
+        rrsets.append(rrset)
+
         request = requests.patch(
             f"{self.domain}/api/v1/servers/localhost/zones/{tld}.",
-            data=json.dumps({"rrsets": [rrset]}),
+            data=json.dumps({"rrsets": rrsets}),
             headers={"Content-Type": "application/json", "X-API-Key": self.key},
             timeout=10,
         )
 
         if not request.ok:
-            logger.error(f"Failed to modify domain {domain}. {request.json()}")
+            err_payload = self._safe_json(request)
+            logger.error(f"Failed to modify domain {domain}. {err_payload}")
 
             if not self.key:
                 logger.critical("API key not defined!")
 
             msg = "Failed to modify domain"
-            raise DNSException(msg, request.json())
+            raise DNSException(msg, err_payload)
 
         return True
 

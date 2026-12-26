@@ -5,11 +5,11 @@ from enum import Enum
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Form, Request
-from fastapi.exceptions import HTTPException
 
 from config.env import Environment
 from database.tables.reward_codes import Rewards
 from mail.email import Email
+from server.errors import AppError, ErrorCode, err_doc
 
 logger: logging.Logger = logging.getLogger("eepy.page")
 
@@ -54,7 +54,8 @@ class Kofi:
             methods=["POST"],
             responses={
                 200: {"description": "successfully registered event"},
-                401: {"description": "Invalid verification token passed"},
+                400: err_doc("Invalid webhook payload"),
+                401: err_doc("Invalid verification token passed"),
             },
             tags=["kofi"],
         )
@@ -66,7 +67,7 @@ class Kofi:
             kofi_data: dict[str, Any] = json.loads(data)
         except json.JSONDecodeError:
             logger.warning("Ko-fi webhook contained invalid JSON")
-            raise HTTPException(status_code=422, detail="Invalid JSON payload") from None
+            raise AppError(400, ErrorCode.INVALID_WEBHOOK_PAYLOAD) from None
 
         verification_token = Environment.kofi_verification_token()
         submitted_token = kofi_data.get("verification_token")
@@ -77,24 +78,18 @@ class Kofi:
             or not secrets.compare_digest(submitted_token, verification_token)
         ):
             logger.warning("Verification code did not match the Ko-fi verification code")
-            raise HTTPException(status_code=401, detail="Invalid verification code")
+            raise AppError(401, ErrorCode.INVALID_WEBHOOK_TOKEN)
 
         purchase_type = PurchaseType.from_str(kofi_data.get("type"))
 
         if purchase_type is None:
             logger.warning("Purchase type not specified")
-            raise HTTPException(
-                status_code=422,
-                detail="Form data did not pass a purchase type",
-            )
+            raise AppError(400, ErrorCode.INVALID_WEBHOOK_PAYLOAD)
 
         email: str | None = kofi_data.get("email")
         if email is None:
             logger.error("Email not specified")
-            raise HTTPException(
-                status_code=422,
-                detail="Form data did not pass an email",
-            )
+            raise AppError(400, ErrorCode.INVALID_WEBHOOK_PAYLOAD)
 
         logger.info("Recieved webhook from Ko-fi")
 
@@ -118,10 +113,7 @@ class Kofi:
                 code = self.rewards.create(email, mapping)
 
         if code is None:
-            raise HTTPException(
-                status_code=422,
-                detail="Invalid purchase type specified",
-            )
+            raise AppError(400, ErrorCode.INVALID_WEBHOOK_PAYLOAD)
 
         self.emails.send_purchase_confirmation(
             email,
