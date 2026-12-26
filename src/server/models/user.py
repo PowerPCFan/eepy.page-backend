@@ -2,7 +2,7 @@ from collections.abc import Mapping
 from typing import Any, Literal, Self
 
 from email_validator import EmailNotValidError, validate_email
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from server.models.domain import DomainRecord
 
@@ -80,7 +80,7 @@ class UserPageType(BaseModel):
 
 class SignUp(BaseModel):
     username: str
-    password: str
+    password: str = Field(min_length=1, max_length=2048)
     email: str
     language: str
 
@@ -100,7 +100,7 @@ class LoginRequest(BaseModel):
 
 class PasswordReset(BaseModel):
     code: str
-    password: str
+    password: str = Field(min_length=1, max_length=2048)
 
 
 class MfaRecovery(BaseModel):

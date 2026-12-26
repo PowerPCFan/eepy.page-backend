@@ -18,10 +18,16 @@ if TYPE_CHECKING:
 class ApiError(Exception): ...
 
 
-class ApiPermissionError(Exception): ...
+class ApiPermissionError(Exception):
+    def __init__(self, message: str = "", permission: str | None = None) -> None:
+        super().__init__(message)
+        self.permission = permission
 
 
-class ApiRangeError(Exception): ...
+class ApiRangeError(Exception):
+    def __init__(self, message: str = "", domain: str | None = None) -> None:
+        super().__init__(message)
+        self.domain = domain
 
 
 class ApiKeyLimitError(Exception): ...
@@ -87,7 +93,7 @@ class Api:
 
                 if permission not in target.permissions:
                     msg_1 = f"API key missing permission {permission}"
-                    raise ApiPermissionError(msg_1)
+                    raise ApiPermissionError(msg_1, permission=permission)
 
                 target_domain_raw = kwargs.get("domain")
                 target_domain: str | None = target_domain_raw if isinstance(target_domain_raw, str) else None
@@ -107,7 +113,7 @@ class Api:
                     if lookup_domain not in target.affected_domains:
                         logger.warning(f"{target_domain} not in affected domain")
                         msg_0 = "User cannot access this domain"
-                        raise ApiRangeError(msg_0)
+                        raise ApiRangeError(msg_0, domain=lookup_domain)
 
                     logger.debug(f"API Key can modify domain {target_domain}")
 

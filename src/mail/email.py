@@ -194,7 +194,7 @@ class Email:
     def send_ban_email(self, target_email: str, reasons: list[str]) -> bool | None:
         reasons_html = ""
         for reason in reasons:
-            reasons_html += f"<li>{reason}</li>"
+            reasons_html += f"<li>{html.escape(reason)}</li>"
 
         try:
             resend.Emails.send(
@@ -229,8 +229,8 @@ class Email:
                     "subject": "Domain removed",
                     "html": domain_delete_template.replace(
                         "{{reason}}",
-                        reason,
-                    ).replace("{{domain}}", domain),
+                        html.escape(reason),
+                    ).replace("{{domain}}", html.escape(domain)),
                 },
             )
         except resend.exceptions.ResendError as e:
@@ -244,7 +244,7 @@ class Email:
                     "from": "noreply@mail.eepy.page",
                     "to": target_email,
                     "subject": "An action on your account",
-                    "html": admin_template.replace("{{action}}", action),
+                    "html": admin_template.replace("{{action}}", html.escape(action)),
                 },
             )
         except resend.exceptions.ResendError as e:

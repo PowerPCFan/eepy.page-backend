@@ -1,5 +1,6 @@
 # ruff: noqa: PLR2004, C901, PLR0911, PLR0912
 
+import ipaddress
 import logging
 import re
 import string
@@ -1159,32 +1160,22 @@ class Validation:
                     all_valid = False
 
             elif type.upper() == "A":
-                allowed: list[str] = list(string.digits)
-                allowed.append(".")
-
-                basic = all(char in allowed for char in value) and value.count(".") == 3
-                if not basic:
+                try:
+                    ipaddress.IPv4Address(value)
+                except ipaddress.AddressValueError:
+                    logger.info(f"Invalid IPv4 address '{value}'")
                     all_valid = False
-
-                for part in value.split("."):
-                    if len(part) > 3:
-                        all_valid = False
-
-                    try:
-                        octet = int(part)
-                        if octet > 255:
-                            logger.info("Octet is too big, not valid")
-                            all_valid = False
-                    except ValueError:
-                        logger.info(f"Not a valid octet '{part}'")
-                        all_valid = False
 
             elif type.upper() == "AAAA":
-                ipv6_pattern = re.compile(
-                    r"(([0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]{1,}|::(ffff(:0{1,4}){0,1}:){0,1}((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9]))",
-                )
-                if re.fullmatch(string=value, pattern=ipv6_pattern) is None:
+                if "%" in value:
+                    logger.info(f"Zone identifier not allowed in IPv6 address '{value}'")
                     all_valid = False
+                else:
+                    try:
+                        ipaddress.IPv6Address(value)
+                    except ipaddress.AddressValueError:
+                        logger.info(f"Invalid IPv6 address '{value}'")
+                        all_valid = False
             else:  # If type is not in checks
                 logger.error(f"Type {type} is not valid!")
                 all_valid = False

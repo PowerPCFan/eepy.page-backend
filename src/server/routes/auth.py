@@ -5,11 +5,10 @@ from typing import Annotated
 
 import ipinfo
 from fastapi import APIRouter, Depends, Header, Request
-from fastapi.exceptions import HTTPException
 from fastapi.responses import JSONResponse
 
 from config.env import Environment
-from database.exceptions import EmailException, UsernameException
+from database.exceptions import EmailDeliveryError, EmailException, UsernameException
 from database.tables.invitation import Invites
 from database.tables.sessions import Sessions
 from database.tables.users import Users
@@ -26,6 +25,7 @@ from security.session import (
     SessionError,
     SessionPermissonError,
 )
+from server.errors import AppError, ErrorCode, err_doc
 from server.models.user import (
     LoginRequest,
     SignUp,
@@ -35,19 +35,6 @@ converter: Convert = Convert()
 logger: logging.Logger = logging.getLogger("eepy.page")
 
 username_regex: re.Pattern[str] = re.compile(r"\A[a-zA-Z0-9_-]{3,32}\Z")
-
-
-ERROR_RESPONSE = {
-    "content": {
-        "application/json": {
-            "schema": {
-                "type": "object",
-                "required": ["detail"],
-                "properties": {"detail": {"type": "string"}},
-            },
-        },
-    },
-}
 
 
 class Auth:
@@ -105,11 +92,12 @@ class Auth:
                         },
                     },
                 },
-                400: {"description": "Account does not support password login"},
-                404: {"description": "User not found"},
-                401: {"description": "Invalid password"},
-                412: {"description": "2FA code required to be passed in X-MFA-Code"},
-                422: {"description": "Invalid request data", **ERROR_RESPONSE},
+                400: err_doc("Invalid captcha, validation error, or password login not supported"),
+                401: err_doc("Invalid credentials or MFA code required"),
+                403: err_doc("Account disabled or verification required"),
+                404: err_doc("User not found"),
+                429: err_doc("Rate limit exceeded"),
+                500: err_doc("Failed to create session"),
             },
             tags=["account", "session"],
         )
@@ -145,7 +133,10 @@ class Auth:
                         },
                     },
                 },
-                460: {"description": "Invalid key"},
+                400: err_doc("Invalid client"),
+                401: err_doc("Refresh token missing or invalid"),
+                403: err_doc("Unauthorized origin"),
+                429: err_doc("Rate limit exceeded"),
             },
             tags=["account", "session"],
         )
@@ -156,8 +147,9 @@ class Auth:
             methods=["POST"],
             responses={
                 200: {"description": "Sign up successful"},
-                422: {"description": "Invalid request data", **ERROR_RESPONSE},
-                409: {"description": "Username is already in use"},
+                400: err_doc("Invalid username, disposable email, invalid captcha, or validation error"),
+                409: err_doc("Username or email is already in use"),
+                429: err_doc("Rate limit exceeded"),
             },
             status_code=200,
             tags=["account"],
@@ -168,9 +160,9 @@ class Auth:
             self.logout,
             methods=["PATCH"],
             responses={
-                404: {"description": "Session does not exist"},
-                460: {"description": "Invalid session"},
-                461: {"description": "User does not have access to use that session"},
+                401: err_doc("Invalid session"),
+                403: err_doc("User does not have access to use that session"),
+                404: err_doc("Session does not exist"),
             },
             status_code=200,
             tags=["account", "session"],
@@ -190,32 +182,36 @@ class Auth:
 
         ip: str = client_ip(request, default="")
         if not self.captcha.verify(x_captcha_code, ip):
-            raise HTTPException(422, detail="Invalid captcha")
+            raise AppError(400, ErrorCode.INVALID_CAPTCHA, "Invalid captcha.")
 
         user_data = self.table.find_user_by_identifier(body.username)
 
         if user_data is None:
-            raise HTTPException(status_code=404, detail="User does not exist")
+            raise AppError(404, ErrorCode.USER_NOT_FOUND, "User does not exist.")
 
         stored_password = user_data.password
         if stored_password is None:
-            raise HTTPException(status_code=400, detail="Account does not support password login")
+            raise AppError(
+                400,
+                ErrorCode.PASSWORD_LOGIN_UNSUPPORTED,
+                "Account does not support password login.",
+            )
 
         if not Encryption().check_password(body.password, stored_password):
-            raise HTTPException(status_code=401, detail="Invalid password")
+            raise AppError(401, ErrorCode.INVALID_CREDENTIALS, "Invalid credentials.")
 
         if user_data.is_disabled:
-            raise HTTPException(
-                status_code=403,
-                detail="Account is disabled. Please contact support@eepy.page.",
-                headers={"X-Auth-Error": "account_disabled"},
+            raise AppError(
+                403,
+                ErrorCode.ACCOUNT_DISABLED,
+                "Account is disabled. Please contact support@eepy.page.",
             )
 
         if not user_data.verified:
-            raise HTTPException(
-                status_code=403,
-                detail="Verification required",
-                headers={"X-Auth-Error": "verification_required"},
+            raise AppError(
+                403,
+                ErrorCode.VERIFICATION_REQUIRED,
+                "Verification required.",
             )
 
         logger.info(f"Login attempt from {user_data.id}")
@@ -238,7 +234,7 @@ class Auth:
 
         if session_status["mfa_required"]:
             logger.debug("MFA error")
-            raise HTTPException(status_code=412, detail="MFA required")
+            raise AppError(401, ErrorCode.MFA_REQUIRED, "Two-factor authentication code is required.")
 
         if session_status["success"]:
             updated_risk = self.table.risk_manager.evaluate_and_update_risk(
@@ -249,10 +245,10 @@ class Auth:
             )
             if updated_risk.get("disabled"):
                 Session.clear_sessions(user_data.id, self.session_table)
-                raise HTTPException(
-                    status_code=403,
-                    detail="Account is disabled. Please contact support@eepy.page.",
-                    headers={"X-Auth-Error": "account_disabled"},
+                raise AppError(
+                    403,
+                    ErrorCode.ACCOUNT_DISABLED,
+                    "Account is disabled. Please contact support@eepy.page.",
                 )
 
             is_debug = Environment.debug_mode()
@@ -270,7 +266,7 @@ class Auth:
             )
 
             return resp
-        raise HTTPException(status_code=500, detail="Failed to create session")
+        raise AppError(500, ErrorCode.INTERNAL_ERROR, "Failed to create session.")
 
     def refresh(self, request: Request) -> JSONResponse:
         is_debug = Environment.debug_mode()
@@ -279,7 +275,7 @@ class Auth:
             safe_domains = getattr(request.app.state, "safe_domains", [])
             if origin not in safe_domains:
                 logger.warning(f"Refresh rejected from unauthorized origin: {origin}")
-                raise HTTPException(status_code=403, detail="Unauthorized origin")
+                raise AppError(403, ErrorCode.UNAUTHORIZED_ORIGIN, "Unauthorized origin.")
 
         refresh_token: str | None = (
             request.cookies.get("__Host-refresh-token")
@@ -288,11 +284,11 @@ class Auth:
         )
 
         if not refresh_token:
-            raise HTTPException(status_code=412, detail="Refresh token cookie missing")
+            raise AppError(401, ErrorCode.INVALID_SESSION, "Invalid or expired session.")
 
         ip = client_ip(request, default="")
         if not ip:
-            raise HTTPException(status_code=500, detail="Invalid client?")
+            raise AppError(400, ErrorCode.BAD_REQUEST, "Unable to determine client address.")
 
         session_data = Session.refresh(
             refresh_token,
@@ -303,7 +299,7 @@ class Auth:
         )
 
         if not session_data:
-            raise HTTPException(status_code=465, detail="Failed to refresh token")
+            raise AppError(401, ErrorCode.INVALID_SESSION, "Invalid or expired session.")
 
         access_token, refresh_token = session_data
         resp = JSONResponse({"auth_token": access_token})
@@ -329,20 +325,22 @@ class Auth:
         x_device_id: Annotated[str | None, Header()] = None,
     ) -> None:
         if not username_regex.fullmatch(body.username):
-            raise HTTPException(
-                status_code=400,
-                detail="Username must be between 3 and 32 characters and only contain letters, numbers, underscores, and hyphens.",  # noqa: E501
+            raise AppError(
+                400,
+                ErrorCode.INVALID_USERNAME,
+                "Username must be between 3 and 32 characters and only contain letters, numbers, underscores, and hyphens.",  # noqa: E501
             )
 
         if is_disposable(body.email):
-            raise HTTPException(
-                status_code=464,
-                detail="Disposable email addresses are not allowed",
+            raise AppError(
+                400,
+                ErrorCode.DISPOSABLE_EMAIL_NOT_ALLOWED,
+                "Disposable email addresses are not allowed.",
             )
 
         ip = client_ip(request, default="")
         if not self.captcha.verify(x_captcha_code, ip):
-            raise HTTPException(422, detail="Invalid captcha")
+            raise AppError(400, ErrorCode.INVALID_CAPTCHA, "Invalid captcha.")
 
         country = self.handler.getDetails(ip or None).all
         origin = request.headers.get("Origin", "").strip()
@@ -365,10 +363,16 @@ class Auth:
                 refer_code=refer,
                 device_id=x_device_id,
             )
+        except EmailDeliveryError:
+            raise AppError(
+                503,
+                ErrorCode.SERVICE_UNAVAILABLE,
+                "Account created, but the verification email could not be sent. Please try resending it.",
+            )
         except EmailException:
-            raise HTTPException(status_code=422, detail="Email already in use")
+            raise AppError(409, ErrorCode.EMAIL_ALREADY_IN_USE, "Email is already in use.")
         except UsernameException:
-            raise HTTPException(status_code=409, detail="Username already in use")
+            raise AppError(409, ErrorCode.USERNAME_TAKEN, "Username is already in use.")
 
     @Session.requires_auth
     def logout(
@@ -383,12 +387,12 @@ class Auth:
         try:
             deleted = session.delete(session_id)
         except (SessionError, ValueError):
-            raise HTTPException(404)
+            raise AppError(404, ErrorCode.SESSION_NOT_FOUND, "Session not found.")
         except SessionPermissonError:
-            raise HTTPException(461)
+            raise AppError(403, ErrorCode.FORBIDDEN, "You do not own this session.")
 
         if not deleted:
-            raise HTTPException(404)
+            raise AppError(404, ErrorCode.SESSION_NOT_FOUND, "Session not found.")
 
         if not is_specific:
             req_ip = client_ip(request, default="")

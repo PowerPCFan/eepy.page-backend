@@ -106,14 +106,13 @@ class Admin:
             msg_0 = "User is not banned!"
             raise ValueError(msg_0)
 
-        self.users.reinstate_user(user_id)
-
         domains: dict[str, DomainFormat] = {
             domain.name: {"type": domain.type, "ip": domain.ip, "registered": domain.registered}
             for domain in Domains.normalize_domains(user_data.domains)
         }
 
         self.dns.register_multiple(domains, user_id)
+        self.users.reinstate_user(user_id)
         if send_email:
             self.send_nonblocking_action_email(
                 self.users.encryption.decrypt(user_data.email),
